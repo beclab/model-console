@@ -271,23 +271,10 @@ func (flow APIWorkflow) generationParams(in generationRequest, mode config.Model
 		if mode != config.ModelImageGeneration || flow.Operation != operationGenerate || resolution != "" || aspect != "" {
 			return nil, errors.New("size requires image generation without an aspect ratio or resolution")
 		}
-		ratio, pixels, err := sizeGeometry(size)
+		var err error
+		aspect, resolution, err = flow.geometryForSize(size)
 		if err != nil {
 			return nil, err
-		}
-		aspect = ratio
-		resolutions := flow.Resolutions
-		if len(resolutions) == 0 {
-			resolutions = []string{flow.Resolution}
-		}
-		for _, tier := range resolutions {
-			if flow.ResolutionPixels[tier] == pixels {
-				resolution = tier
-				break
-			}
-		}
-		if resolution == "" {
-			return nil, errors.New("the requested pixel size does not match a resolution tier; use aspect ratio and resolution")
 		}
 	}
 	if aspect == "" {
@@ -323,6 +310,23 @@ func (flow APIWorkflow) generationParams(in generationRequest, mode config.Model
 		params["seed"] = *in.Seed
 	}
 	return params, nil
+}
+
+func (flow APIWorkflow) geometryForSize(size string) (string, string, error) {
+	aspect, pixels, err := sizeGeometry(size)
+	if err != nil {
+		return "", "", err
+	}
+	resolutions := flow.Resolutions
+	if len(resolutions) == 0 {
+		resolutions = []string{flow.Resolution}
+	}
+	for _, resolution := range resolutions {
+		if flow.ResolutionPixels[resolution] == pixels {
+			return aspect, resolution, nil
+		}
+	}
+	return "", "", errors.New("the requested pixel size does not match a resolution tier; use aspect ratio and resolution")
 }
 
 func sizeGeometry(size string) (string, int64, error) {

@@ -156,12 +156,15 @@ func (c *Console) Handler() http.Handler {
 		if !st.Ready {
 			code = http.StatusServiceUnavailable
 		}
-		writeJSON(w, code, map[string]bool{"ready": st.Ready})
+		writeJSON(w, code, struct {
+			Ready bool `json:"ready"`
+		}{Ready: st.Ready})
 	})
 	m.Handle("GET /", c.UIHandler())
 	return m
 }
 
+// MountManagement registers the download status and weight-group routes.
 func (c *Console) MountManagement(m *http.ServeMux) {
 	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, c.Status())
@@ -174,6 +177,7 @@ func (c *Console) MountManagement(m *http.ServeMux) {
 	})
 }
 
+// UIHandler serves the embedded weight management UI.
 func (c *Console) UIHandler() http.Handler {
 	sub, _ := fs.Sub(staticFS, "static")
 	return http.FileServer(http.FS(sub))

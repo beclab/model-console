@@ -15,6 +15,7 @@ import (
 	"github.com/llm-init/llm-init/internal/progress"
 )
 
+// NewAdapter loads a ComfyUI app and its published Studio workflows.
 func NewAdapter(cfg config.Config) (*Console, error) {
 	return newConfiguredConsole(cfg.Comfy, cfg.HFEndpoint, cfg.HFToken, cfg.Model.Name, cfg.Model.Type)
 }
@@ -53,14 +54,18 @@ func newConfiguredConsole(opts config.ComfyOptions, mirror, token, name string, 
 	}), nil
 }
 
+// Kind identifies the ComfyUI engine.
 func (c *Console) Kind() config.EngineKind { return config.EngineComfyUI }
-func (c *Console) AliveBeforeBoot() bool   { return true }
+
+// AliveBeforeBoot allows probing the sibling service while weights are loading.
+func (c *Console) AliveBeforeBoot() bool { return true }
 
 // DownloadConfig reports the weight configuration selected at startup.
 func (c *Console) DownloadConfig() (int, []string) {
 	return len(c.opts.Config.Models), slices.Clone(c.opts.Selected)
 }
 
+// WaitAlive waits for ComfyUI and the Studio API to respond.
 func (c *Console) WaitAlive(ctx context.Context) error {
 	ticker := time.NewTicker(c.opts.ProbeInterval)
 	defer ticker.Stop()
@@ -75,19 +80,23 @@ func (c *Console) WaitAlive(ctx context.Context) error {
 	return nil
 }
 
+// Ready reports backend health and availability of installed weights.
 func (c *Console) Ready(context.Context) (adapter.ReadyState, error) {
 	status := c.Status()
 	return adapter.ReadyState{Alive: status.Backend.State == BackendUp, ModelExists: status.modelsReady}, nil
 }
 
+// OpenAIHandler serves the standard media generation routes.
 func (c *Console) OpenAIHandler(config.Config) http.Handler {
 	mux := http.NewServeMux()
 	c.registerMedia(mux)
 	return mux
 }
 
+// AnthropicHandler returns the fallback handler for the unsupported dialect.
 func (c *Console) AnthropicHandler(config.Config) http.Handler { return http.NotFoundHandler() }
 
+// EngineNativeStats reports GPU residency as unknown for the sibling engine.
 func (c *Console) EngineNativeStats(context.Context) (adapter.NativeStats, error) {
 	return adapter.NativeStats{GPU: adapter.GPUResidencyHints{Mode: adapter.GPUModeUnknown}}, nil
 }
@@ -125,19 +134,26 @@ func (c *Console) EngineSpec() json.RawMessage {
 		creative["inputs"] = map[string]any{"reference_images": map[string]int{"max": maxImages}}
 	}
 	capabilities := []string{"generations", "generation_status", "generation_content"}
+	type endpoint struct {
+		Capability string `json:"capability"`
+		Method     string `json:"method"`
+		Path       string `json:"path"`
+		Available  bool   `json:"available"`
+	}
 	raw, _ := json.Marshal(map[string]any{
 		"schema_version": 1, "model": media.name, "base": string(c.Kind()),
 		"implements": capabilities, "declares": capabilities, "serves": capabilities,
-		"endpoints": []map[string]any{
-			{"capability": capabilities[0], "method": http.MethodPost, "path": moderoutes.PathMediaGenerations, "available": true},
-			{"capability": capabilities[1], "method": http.MethodGet, "path": moderoutes.PathMediaGeneration, "available": true},
-			{"capability": capabilities[2], "method": http.MethodGet, "path": moderoutes.PathMediaContent, "available": true},
+		"endpoints": []endpoint{
+			{Capability: capabilities[0], Method: http.MethodPost, Path: moderoutes.PathMediaGenerations, Available: true},
+			{Capability: capabilities[1], Method: http.MethodGet, Path: moderoutes.PathMediaGeneration, Available: true},
+			{Capability: capabilities[2], Method: http.MethodGet, Path: moderoutes.PathMediaContent, Available: true},
 		},
 		"extensions": map[string]any{"creative": creative},
 	})
 	return raw
 }
 
+// Progress translates Studio weight and backend status to llm-init progress.
 func (c *Console) Progress() progress.State {
 	status := c.Status()
 	state := progress.State{Phase: progress.PhaseDownload, FilesTotal: len(status.Models.Items)}

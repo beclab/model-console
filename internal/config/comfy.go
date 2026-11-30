@@ -5,6 +5,7 @@ import (
 	"strings"
 )
 
+// ComfyDefaultPort is the default HTTP port in both ComfyUI modes.
 const ComfyDefaultPort = 8090
 
 // ComfyOptions configures the app's grouped weights and sibling Studio.
