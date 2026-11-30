@@ -21,21 +21,20 @@ func TestStudioUploadsGenerationInputs(t *testing.T) {
 		inputs                                      *generationInputs
 		want                                        []studioAsset
 	}{
-		{operationEdit, string(config.ModelImage), operationEdit, operationEdit, "2K", &generationInputs{Images: []string{image}, Mask: image},
+		{operationEdit, string(config.ModelImageGeneration), operationEdit, operationEdit, "2K", &generationInputs{Images: []string{image}, Mask: image},
 			[]studioAsset{{ID: assetReferenceImage, Role: assetReferenceImage}, {ID: "mask", Role: "mask"}}},
-		{"first frame", "video", operationFirstFrame, "i2v", "480p", &generationInputs{Images: []string{png}},
+		{"first frame", string(config.ModelVideoGeneration), operationFirstFrame, "i2v", "480p", &generationInputs{Images: []string{png}},
 			[]studioAsset{{ID: assetFirstFrame, Role: assetFirstFrame}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			flow := APIWorkflow{ID: tc.workflow, Operation: tc.operation, Resolution: tc.resolution}
 			main := APIWorkflow{ID: "text", Resolution: tc.resolution, AspectRatios: []string{"1:1"}, DefaultAspect: "1:1"}
-			if tc.mode == "video" {
+			if tc.mode == string(config.ModelVideoGeneration) {
 				flow.Duration = &videoDuration{Default: 5, Min: 2, Max: 15}
 				main.Duration = flow.Duration
 			}
 			cfg := &AppConfig{APIWorkflows: []APIWorkflow{main, flow}}
-			token := strings.Repeat("s", 32)
-			media, err := NewMediaConfig(cfg, "model", tc.mode, token)
+			media, err := NewMediaConfig(cfg, "model", config.ModelType(tc.mode))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -44,7 +43,7 @@ func TestStudioUploadsGenerationInputs(t *testing.T) {
 					w.WriteHeader(http.StatusOK)
 					return
 				}
-				if r.Header.Get("X-Bfl-User") != "alice" || r.Header.Get("X-Model-Console-Token") != "" {
+				if r.Header.Get("X-Bfl-User") != "alice" {
 					t.Error("wrong Studio identity")
 				}
 				switch r.URL.Path {
@@ -65,7 +64,7 @@ func TestStudioUploadsGenerationInputs(t *testing.T) {
 					if err != nil || base64.StdEncoding.EncodeToString(data) != png {
 						t.Errorf("uploaded file differs from the input PNG: length=%d, err=%v", len(data), err)
 					}
-					writeJSON(w, http.StatusOK, map[string]string{"kind": string(config.ModelImage), "id": strings.TrimSuffix(header.Filename, ".png")})
+					writeJSON(w, http.StatusOK, map[string]string{"kind": assetImageKind, "id": strings.TrimSuffix(header.Filename, ".png")})
 				case "/studio/api/jobs":
 					var job struct {
 						Mode   string
@@ -94,13 +93,12 @@ func TestStudioUploadsGenerationInputs(t *testing.T) {
 			handler := console.Handler()
 			post := func(inputs *generationInputs) *httptest.ResponseRecorder {
 				t.Helper()
-				body, err := json.Marshal(generationRequest{WorkflowID: tc.workflow, Prompt: "test", Inputs: inputs})
+				body, err := json.Marshal(generationRequest{Operation: tc.operation, Prompt: "test", Inputs: inputs})
 				if err != nil {
 					t.Fatal(err)
 				}
-				request := httptest.NewRequest(http.MethodPost, "/api/v1/generations", strings.NewReader(string(body)))
-				request.Header.Set("X-Model-Console-Token", token)
-				request.Header.Set("X-Model-Console-User", "alice")
+				request := httptest.NewRequest(http.MethodPost, "/v1/generations", strings.NewReader(string(body)))
+				request.Header.Set("X-BFL-USER", "alice")
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, request)
 				return rec

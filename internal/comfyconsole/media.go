@@ -3,7 +3,6 @@ package comfyconsole
 import (
 	"bytes"
 	"context"
-	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,11 +10,12 @@ import (
 	"net/http"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/llm-init/llm-init/internal/config"
-	"github.com/llm-init/llm-init/internal/progress"
+	"github.com/llm-init/llm-init/internal/moderoutes"
 )
 
 const (
@@ -23,14 +23,12 @@ const (
 	operationEdit       = "edit"
 	operationFirstFrame = "first_last_frame"
 	operationReference  = "reference"
-	mediaContract       = "studio-v1"
 	generationQueued    = "queued"
 	generationCompleted = "completed"
 	generationFailed    = "failed"
 )
 
 var (
-	mediaAppPattern   = regexp.MustCompile(`^[a-z][a-z0-9]{0,29}$`)
 	modelNamePattern  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 	studioUserPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_.-]{0,63}$`)
 	studioIDPattern   = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
@@ -59,57 +57,25 @@ type videoDuration struct {
 type MediaConfig struct {
 	name       string
 	mode       config.ModelType
-	token      string
-	authMode   string
-	identity   *mediaIdentity
 	workflows  map[string]APIWorkflow
 	operations []string
 }
 
 // NewMediaConfig validates the settings used to publish a model to Router.
-func NewMediaConfig(cfg *AppConfig, name, mode, token string) (*MediaConfig, error) {
-	return NewMediaConfigWithAuth(cfg, name, mode, MediaAuthorization{SharedToken: token})
-}
-
-// MediaAuthorization configures authentication on the Router-facing media API.
-type MediaAuthorization struct {
-	Mode        string
-	SharedToken string
-	AppName     string
-}
-
-// NewMediaConfigWithAuth selects the credential used by the protected media API.
-func NewMediaConfigWithAuth(cfg *AppConfig, name, mode string, auth MediaAuthorization) (*MediaConfig, error) {
+func NewMediaConfig(cfg *AppConfig, name string, mode config.ModelType) (*MediaConfig, error) {
 	if !modelNamePattern.MatchString(name) {
 		return nil, errors.New("MODEL_NAME must be a stable model identifier")
 	}
-	mediaMode := config.ModelType(mode)
-	if mediaMode != config.ModelImage && mediaMode != config.ModelVideo {
-		return nil, errors.New("MODEL_MODE must be image or video for the Studio API")
+	if mode != config.ModelImageGeneration && mode != config.ModelVideoGeneration {
+		return nil, errors.New("MODEL_MODE must be image_generation or video_generation")
 	}
-	media := &MediaConfig{name: name, mode: mediaMode, workflows: make(map[string]APIWorkflow)}
-	switch auth.Mode {
-	case "", mediaAuthSharedToken:
-		if len(auth.SharedToken) < 32 {
-			return nil, errors.New("COMFY_API_TOKEN must be at least 32 characters")
-		}
-		media.authMode = mediaAuthSharedToken
-		media.token = auth.SharedToken
-	case mediaAuthKubernetes:
-		if !mediaAppPattern.MatchString(auth.AppName) {
-			return nil, errors.New("COMFY_MEDIA_APP must be the Olares application name")
-		}
-		media.authMode = mediaAuthKubernetes
-		media.identity = newMediaIdentity(auth.AppName)
-	default:
-		return nil, errors.New("COMFY_MEDIA_AUTH must be shared-token or kubernetes-jwks")
-	}
+	media := &MediaConfig{name: name, mode: mode, workflows: make(map[string]APIWorkflow)}
 	seenIDs := make(map[string]bool)
 	for _, flow := range cfg.APIWorkflows {
 		if flow.Operation == "" {
 			flow.Operation = operationGenerate
 		}
-		if err := flow.validate(mediaMode); err != nil {
+		if err := flow.validate(mode); err != nil {
 			return nil, err
 		}
 		if _, exists := media.workflows[flow.Operation]; exists || seenIDs[flow.ID] {
@@ -128,18 +94,18 @@ func NewMediaConfigWithAuth(cfg *AppConfig, name, mode string, auth MediaAuthori
 func (flow APIWorkflow) validate(mode config.ModelType) error {
 	switch flow.Operation {
 	case operationGenerate, operationReference:
-		if flow.Operation == operationReference && mode != config.ModelVideo {
+		if flow.Operation == operationReference && mode != config.ModelVideoGeneration {
 			return errors.New("the reference workflow requires a video model")
 		}
 		if !slices.Contains(flow.AspectRatios, flow.DefaultAspect) || flow.DefaultAspect == "" {
 			return errors.New("the workflow requires a supported default aspect ratio")
 		}
 	case operationEdit:
-		if mode != config.ModelImage {
+		if mode != config.ModelImageGeneration {
 			return errors.New("the edit workflow requires an image model")
 		}
 	case operationFirstFrame:
-		if mode != config.ModelVideo {
+		if mode != config.ModelVideoGeneration {
 			return errors.New("the frame workflow requires a video model")
 		}
 	default:
@@ -156,7 +122,7 @@ func (flow APIWorkflow) validate(mode config.ModelType) error {
 	if len(flow.Resolutions) != 0 && !slices.Contains(flow.Resolutions, flow.Resolution) {
 		return errors.New("the default resolution must be one of the declared resolutions")
 	}
-	if mode == config.ModelVideo {
+	if mode == config.ModelVideoGeneration {
 		duration := flow.Duration
 		if duration == nil || duration.Min <= 0 || duration.Default < duration.Min || duration.Default > duration.Max {
 			return errors.New("the video workflow requires valid durationSeconds limits and default")
@@ -166,107 +132,37 @@ func (flow APIWorkflow) validate(mode config.ModelType) error {
 }
 
 func (c *Console) registerMedia(mux *http.ServeMux) {
-	media := c.opts.Media
-	fields := []string{"prompt", "seed", "output.aspect_ratio", "output.resolution"}
-	if media.mode == config.ModelVideo {
-		fields = append(fields, "output.duration_seconds")
-	} else {
-		fields = append(fields, "n", "output.size")
-	}
-	workflows := make(map[string]string, len(media.workflows))
-	maxImages := 0
-	for operation, flow := range media.workflows {
-		workflows[operation] = flow.ID
-		if operation != operationGenerate {
-			maxImages = max(maxImages, flow.imageLimit())
-		}
-	}
-	if len(workflows) > 1 {
-		fields = append(fields, "inputs.images")
-	}
-	if _, exists := workflows[operationEdit]; exists {
-		fields = append(fields, "inputs.mask")
-	}
-	if _, exists := workflows[operationReference]; exists {
-		fields = append(fields, "inputs.video", "inputs.audio")
-	}
-	mux.HandleFunc("GET /api/model-spec", func(w http.ResponseWriter, _ *http.Request) {
-		creative := map[string]any{"media": string(media.mode), "operations": media.operations, "canonical_fields": fields}
-		if maxImages > 0 {
-			creative["inputs"] = map[string]any{"reference_images": map[string]int{"max": maxImages}}
-		}
-		writeJSON(w, http.StatusOK, config.ModelSpec{
-			Name: media.name,
-			Mode: string(media.mode) + "_generation",
-			Extensions: map[string]any{
-				"creative": creative,
-				"model_console_media": map[string]any{
-					"protocol": mediaContract, "workflow_id": workflows[operationGenerate], "workflows": workflows,
-					"auth": media.authMode,
-				},
-			},
-		})
-	})
-	mux.HandleFunc("GET /api/progress", c.mediaProgress)
-	mux.HandleFunc("POST /api/v1/generations", c.requireMediaUser(c.createGeneration))
-	mux.HandleFunc("GET /api/v1/generations/{id}", c.requireMediaUser(c.getGeneration))
-	mux.HandleFunc("GET /api/v1/generations/{id}/content", c.requireMediaUser(c.getGenerationContent))
+	mux.HandleFunc("POST "+moderoutes.PathMediaGenerations, requireMediaUser(c.createGeneration))
+	mux.HandleFunc("GET "+moderoutes.PathMediaGeneration, requireMediaUser(c.getGeneration))
+	mux.HandleFunc("GET "+moderoutes.PathMediaContent, requireMediaUser(c.getGenerationContent))
 }
 
-func (c *Console) mediaProgress(w http.ResponseWriter, _ *http.Request) {
-	st := c.Status()
-	phase := progress.PhaseDownload
-	switch {
-	case st.Ready:
-		phase = progress.PhaseReady
-	case st.Models.State == StateError:
-		phase = progress.PhaseFailed
-	case st.Models.State == StateDone:
-		phase = progress.PhaseLoading
-	}
-	writeJSON(w, http.StatusOK, struct {
-		Phase progress.Phase `json:"phase"`
-		Ready bool           `json:"ready"`
-	}{Phase: phase, Ready: st.Ready})
-}
-
-func (c *Console) requireMediaUser(handler func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+// requireMediaUser validates the ownership context provided by the trusted
+// shared entrance. An empty user could otherwise select Studio's local admin.
+func requireMediaUser(handler func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user := r.Header.Get("X-Model-Console-User")
-		if studioUserPattern.MatchString(user) {
-			media := c.opts.Media
-			token := r.Header.Get("X-Model-Console-Token")
-			authorized := false
-			if media.identity != nil {
-				var err error
-				authorized, err = media.identity.verify(r.Context(), token)
-				if err != nil {
-					mediaError(w, http.StatusServiceUnavailable, "media_auth_unavailable", "Router identity verification is unavailable")
-					return
-				}
-			} else {
-				authorized = subtle.ConstantTimeCompare([]byte(token), []byte(media.token)) == 1
-			}
-			if authorized {
-				handler(w, r, user)
-				return
-			}
+		user := r.Header.Get("X-BFL-USER")
+		if !studioUserPattern.MatchString(user) {
+			mediaError(w, http.StatusUnauthorized, "user_identity_required", "An authenticated Olares user is required")
+			return
 		}
-		mediaError(w, http.StatusUnauthorized, "unauthorized", "A Router credential and a valid user are required")
+		handler(w, r, user)
 	}
 }
 
 type generationRequest struct {
-	WorkflowID string            `json:"workflowId"`
-	Prompt     string            `json:"prompt"`
-	Inputs     *generationInputs `json:"inputs,omitempty"`
-	Params     struct {
-		AspectRatio string  `json:"aspectRatio"`
-		Resolution  string  `json:"resolution"`
-		PixelCount  *int64  `json:"pixelCount"`
-		Seed        *uint64 `json:"seed"`
-		Duration    *int    `json:"durationSeconds"`
-	} `json:"params"`
+	Model     string            `json:"model,omitempty"`
+	Operation string            `json:"operation,omitempty"`
+	Prompt    string            `json:"prompt"`
+	Inputs    *generationInputs `json:"inputs,omitempty"`
+	N         *int              `json:"n,omitempty"`
+	Seed      *uint64           `json:"seed,omitempty"`
+	Output    struct {
+		AspectRatio string   `json:"aspect_ratio,omitempty"`
+		Resolution  string   `json:"resolution,omitempty"`
+		Size        string   `json:"size,omitempty"`
+		Duration    *float64 `json:"duration_seconds,omitempty"`
+	} `json:"output,omitempty"`
 }
 
 type generation struct {
@@ -309,15 +205,21 @@ func (c *Console) createGeneration(w http.ResponseWriter, r *http.Request, user 
 		return
 	}
 	media := c.opts.Media
-	var flow APIWorkflow
-	for _, candidate := range media.workflows {
-		if candidate.ID == in.WorkflowID {
-			flow = candidate
-			break
-		}
+	if in.Model != "" && in.Model != media.name {
+		mediaError(w, http.StatusNotFound, "model_not_found", "The requested model is unavailable")
+		return
 	}
-	if flow.ID == "" || strings.TrimSpace(in.Prompt) == "" {
-		mediaError(w, http.StatusBadRequest, "invalid_workflow", "A published workflow and a prompt are required")
+	if in.N != nil && *in.N != 1 {
+		mediaError(w, http.StatusUnprocessableEntity, "invalid_request", "A generation returns one result")
+		return
+	}
+	operation := in.Operation
+	if operation == "" {
+		operation = operationGenerate
+	}
+	flow, ok := media.workflows[operation]
+	if !ok || strings.TrimSpace(in.Prompt) == "" {
+		mediaError(w, http.StatusBadRequest, "invalid_request", "A supported operation and a prompt are required")
 		return
 	}
 	params, err := flow.generationParams(in, media.mode)
@@ -363,21 +265,23 @@ func (c *Console) createGeneration(w http.ResponseWriter, r *http.Request, user 
 }
 
 func (flow APIWorkflow) generationParams(in generationRequest, mode config.ModelType) (map[string]any, error) {
-	aspect := in.Params.AspectRatio
-	if aspect == "" {
-		aspect = flow.DefaultAspect
-	}
-	resolution := in.Params.Resolution
-	if pixels := in.Params.PixelCount; pixels != nil {
-		if mode != config.ModelImage || flow.Operation != operationGenerate || resolution != "" || *pixels <= 0 {
-			return nil, errors.New("pixel size requires image generation without a resolution tier")
+	aspect := in.Output.AspectRatio
+	resolution := in.Output.Resolution
+	if size := in.Output.Size; size != "" && size != "auto" {
+		if mode != config.ModelImageGeneration || flow.Operation != operationGenerate || resolution != "" || aspect != "" {
+			return nil, errors.New("size requires image generation without an aspect ratio or resolution")
 		}
+		ratio, pixels, err := sizeGeometry(size)
+		if err != nil {
+			return nil, err
+		}
+		aspect = ratio
 		resolutions := flow.Resolutions
 		if len(resolutions) == 0 {
 			resolutions = []string{flow.Resolution}
 		}
 		for _, tier := range resolutions {
-			if flow.ResolutionPixels[tier] == *pixels {
+			if flow.ResolutionPixels[tier] == pixels {
 				resolution = tier
 				break
 			}
@@ -385,6 +289,9 @@ func (flow APIWorkflow) generationParams(in generationRequest, mode config.Model
 		if resolution == "" {
 			return nil, errors.New("the requested pixel size does not match a resolution tier; use aspect ratio and resolution")
 		}
+	}
+	if aspect == "" {
+		aspect = flow.DefaultAspect
 	}
 	if resolution == "" {
 		resolution = flow.Resolution
@@ -400,22 +307,36 @@ func (flow APIWorkflow) generationParams(in generationRequest, mode config.Model
 	if aspect != "" {
 		params["aspect"] = aspect
 	}
-	if mode == config.ModelVideo {
-		duration := flow.Duration.Default
-		if in.Params.Duration != nil {
-			duration = *in.Params.Duration
+	if mode == config.ModelVideoGeneration {
+		duration := float64(flow.Duration.Default)
+		if in.Output.Duration != nil {
+			duration = *in.Output.Duration
 		}
-		if duration < flow.Duration.Min || duration > flow.Duration.Max {
+		if duration < float64(flow.Duration.Min) || duration > float64(flow.Duration.Max) || duration != float64(int(duration)) {
 			return nil, errors.New("the requested duration is unsupported")
 		}
-		params["duration"] = duration
-	} else if in.Params.Duration != nil {
+		params["duration"] = int(duration)
+	} else if in.Output.Duration != nil {
 		return nil, errors.New("duration is only supported for video")
 	}
-	if in.Params.Seed != nil {
-		params["seed"] = *in.Params.Seed
+	if in.Seed != nil {
+		params["seed"] = *in.Seed
 	}
 	return params, nil
+}
+
+func sizeGeometry(size string) (string, int64, error) {
+	width, height, found := strings.Cut(size, "x")
+	w, wErr := strconv.ParseInt(width, 10, 32)
+	h, hErr := strconv.ParseInt(height, 10, 32)
+	if !found || wErr != nil || hErr != nil || w <= 0 || h <= 0 {
+		return "", 0, errors.New("size must be WIDTHxHEIGHT")
+	}
+	a, b := w, h
+	for b != 0 {
+		a, b = b, a%b
+	}
+	return fmt.Sprintf("%d:%d", w/a, h/a), w * h, nil
 }
 
 func (c *Console) getGeneration(w http.ResponseWriter, r *http.Request, user string) {
@@ -429,7 +350,7 @@ func (c *Console) getGenerationContent(w http.ResponseWriter, r *http.Request, u
 	if !ok {
 		return
 	}
-	id := r.URL.Query().Get("outputId")
+	id := r.URL.Query().Get("output_id")
 	if !slices.Contains(gen.Outputs, generationOutput{ID: id}) {
 		mediaError(w, http.StatusNotFound, "not_found", "No matching generation output")
 		return

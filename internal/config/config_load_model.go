@@ -32,6 +32,9 @@ func (l *loader) loadModel() {
 // loadSources reads MODEL_SOURCE via LoadModelSources and populates
 // cfg.Sources. Per-source dispatch is done by lifecycle.
 func (l *loader) loadSources() {
+	if l.c.Engine.Kind == EngineComfyUI {
+		return // ComfyUI downloads the groups declared by its app config.
+	}
 	if strings.TrimSpace(l.g(removedModelSourceNumEnv)) != "" {
 		return
 	}
@@ -55,7 +58,7 @@ func (l *loader) loadSources() {
 // source. ollama:// / url-only deployments leave HFEndpoint / HFToken
 // zero and never validate HF_ENDPOINT.
 func (l *loader) loadHFDeploy() {
-	if !hasHFSource(l.c.Sources) {
+	if l.c.Engine.Kind != EngineComfyUI && !hasHFSource(l.c.Sources) {
 		return
 	}
 	if v, err := parseHTTPURL("HF_ENDPOINT",

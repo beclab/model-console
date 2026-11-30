@@ -106,16 +106,16 @@ func run(args []string, stdout, stderr *os.File, getenv config.Getenv) int {
 	if healthcheck {
 		port := strings.TrimSpace(getenv("PORT"))
 		if port == "" && comfy {
-			port = comfyDefaultPort
+			port = strconv.Itoa(config.ComfyDefaultPort)
 		}
 		return doHealthcheck(port, stdout, stderr)
 	}
-	if comfy {
+	if downloadOnly {
 		var configOutput *os.File
 		if showConfig {
 			configOutput = stdout
 		}
-		return runComfyUI(getenv, stderr, configOutput, !downloadOnly)
+		return runComfyDownload(getenv, stderr, configOutput)
 	}
 
 	cfg, err := config.Load(getenv)
@@ -126,6 +126,14 @@ func run(args []string, stdout, stderr *os.File, getenv config.Getenv) int {
 
 	logger := newLogger(cfg.Log.Level, cfg.Log.Format, stderr)
 	slog.SetDefault(logger)
+
+	if cfg.Engine.Kind == config.EngineComfyUI {
+		var configOutput *os.File
+		if showConfig {
+			configOutput = stdout
+		}
+		return runComfyModel(cfg, logger, stderr, configOutput)
+	}
 
 	// Publish the wrapper helpers first, before any other work: the
 	// sibling engine container may already be up and blocked on this

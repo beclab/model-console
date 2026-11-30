@@ -15,23 +15,19 @@ import (
 )
 
 func TestStudioMediaGeneration(t *testing.T) {
-	token := strings.Repeat("s", 32)
 	cfg := &AppConfig{
 		Models: []Model{{Name: "model.safetensors", Size: 1}},
 		APIWorkflows: []APIWorkflow{{
 			ID: "t2i", AspectRatios: []string{"1:1", "16:9"}, DefaultAspect: "1:1", Resolution: "2K",
 		}},
 	}
-	media, err := NewMediaConfig(cfg, "h3-image", "image", token)
+	media, err := NewMediaConfig(cfg, "h3-image", config.ModelImageGeneration)
 	if err != nil {
 		t.Fatal(err)
 	}
 	var creates atomic.Int32
 	var studioReady atomic.Bool
 	studio := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-Model-Console-Token") != "" {
-			t.Error("Model Console credential reached Studio")
-		}
 		switch r.URL.Path {
 		case "/system_stats":
 			w.WriteHeader(http.StatusOK)
@@ -78,11 +74,10 @@ func TestStudioMediaGeneration(t *testing.T) {
 
 	console := New(Options{Config: cfg, Media: media, ComfyURL: studio.URL})
 	handler := console.Handler()
-	request := func(method, path, user, credential, body string, status int, contains string) *httptest.ResponseRecorder {
+	request := func(method, path, user, body string, status int, contains string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("X-Model-Console-Token", credential)
-		req.Header.Set("X-Model-Console-User", user)
+		req.Header.Set("X-BFL-USER", user)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, req)
 		if response.Code != status || !strings.Contains(response.Body.String(), contains) {
@@ -91,39 +86,39 @@ func TestStudioMediaGeneration(t *testing.T) {
 		return response
 	}
 
-	const create = "/api/v1/generations"
-	const content = create + "/job-1/content?outputId="
-	const body = `{"workflowId":"t2i","prompt":"cat","params":{"aspectRatio":"16:9","seed":5}}`
-	card := request("GET", "/api/model-spec", "", "", "", 200, `"mode":"image_generation"`)
-	for _, field := range []string{`"name":"h3-image"`, `"protocol":"studio-v1"`, `"workflow_id":"t2i"`, `"operations":["generate"]`} {
-		if !strings.Contains(card.Body.String(), field) {
-			t.Errorf("missing %s in model card: %s", field, card.Body)
-		}
+	const create = "/v1/generations"
+	const content = create + "/job-1/content?output_id="
+	const body = `{"operation":"generate","prompt":"cat","seed":5,"output":{"aspect_ratio":"16:9"}}`
+	if phase := console.Progress().Phase; phase != "download" {
+		t.Fatalf("initial phase = %s", phase)
 	}
-	request("GET", "/api/progress", "", "", "", 200, `"phase":"download"`)
-	request("POST", create, "alice", token, body, 503, "model_not_ready")
+	request("POST", create, "alice", body, 503, "model_not_ready")
 	console.items[0].state = StateDone
 	console.backend.Store(console.probe(context.Background()))
-	request("GET", "/api/progress", "", "", "", 200, `"phase":"loading"`)
-	request("POST", create, "alice", token, body, 503, "model_not_ready")
+	if phase := console.Progress().Phase; phase != "loading" {
+		t.Fatalf("phase = %s; want loading", phase)
+	}
+	request("POST", create, "alice", body, 503, "model_not_ready")
 	studioReady.Store(true)
 	console.backend.Store(console.probe(context.Background()))
-	request("GET", "/api/progress", "", "", "", 200, `"phase":"ready"`)
-	request("GET", "/api/v1/workflows", "", "", "", 404, "")
-	request("POST", create, "alice", "invalid", body, 401, "unauthorized")
-	request("POST", create, "", token, body, 401, "unauthorized")
-	request("POST", create, "alice", token, strings.Replace(body, "16:9", "4:5", 1), 400, "invalid_params")
-	request("POST", create, "alice", token, strings.Replace(body, `"seed":5`, `"resolution":"4K"`, 1), 400, "invalid_params")
-	request("POST", create, "alice", token, strings.Replace(body, `"seed":5`, `"seed":-1`, 1), 400, "invalid_request")
-	request("POST", create, "alice", token, strings.Replace(body, `"params"`, `"inputs":[],"params"`, 1), 400, "invalid_request")
-	request("POST", create, "alice", token, body, 202, `"id":"job-1"`)
-	request("GET", create+"/job-1", "alice", token, "", 200, `"outputs":[{"id":"image-1"}]`)
-	request("GET", create+"/job-1", "bob", token, "", 404, "studio_rejected")
-	request("GET", create+"/unrecognized", "alice", token, "", 502, "invalid_studio_response")
-	request("GET", create+"/unrecognized/content?outputId=image-1", "alice", token, "", 502, "invalid_studio_response")
-	request("GET", content+"different-image", "alice", token, "", 404, "not_found")
-	request("GET", content+"image-1", "bob", token, "", 404, "studio_rejected")
-	image := request("GET", content+"image-1", "alice", token, "", 200, "image bytes")
+	if phase := console.Progress().Phase; phase != "ready" {
+		t.Fatalf("phase = %s; want ready", phase)
+	}
+	request("GET", "/v1/workflows", "", "", 404, "")
+	request("POST", create, "bad user", body, 401, "user_identity_required")
+	request("POST", create, "", body, 401, "user_identity_required")
+	request("POST", create, "alice", strings.Replace(body, "16:9", "4:5", 1), 400, "invalid_params")
+	request("POST", create, "alice", strings.Replace(body, `"aspect_ratio":"16:9"`, `"resolution":"4K"`, 1), 400, "invalid_params")
+	request("POST", create, "alice", strings.Replace(body, `"seed":5`, `"seed":-1`, 1), 400, "invalid_request")
+	request("POST", create, "alice", strings.Replace(body, `"output"`, `"inputs":[],"output"`, 1), 400, "invalid_request")
+	request("POST", create, "alice", body, 202, `"id":"job-1"`)
+	request("GET", create+"/job-1", "alice", "", 200, `"outputs":[{"id":"image-1"}]`)
+	request("GET", create+"/job-1", "bob", "", 404, "studio_rejected")
+	request("GET", create+"/unrecognized", "alice", "", 502, "invalid_studio_response")
+	request("GET", create+"/unrecognized/content?output_id=image-1", "alice", "", 502, "invalid_studio_response")
+	request("GET", content+"different-image", "alice", "", 404, "not_found")
+	request("GET", content+"image-1", "bob", "", 404, "studio_rejected")
+	image := request("GET", content+"image-1", "alice", "", 200, "image bytes")
 	if image.Header().Get("Content-Type") != "image/png" || creates.Load() != 1 {
 		t.Fatalf("content type = %q, Studio creates = %d", image.Header().Get("Content-Type"), creates.Load())
 	}
@@ -137,11 +132,11 @@ func TestStudioPixelSizesSelectAResolutionTier(t *testing.T) {
 	}
 	var request generationRequest
 	for _, tc := range []struct {
-		pixels int64
-		tier   string
-	}{{1024 * 1024, "1K"}, {2048 * 2048, "2K"}, {1536 * 1536, ""}} {
-		request.Params.PixelCount = &tc.pixels
-		params, err := flow.generationParams(request, config.ModelImage)
+		size string
+		tier string
+	}{{"1024x1024", "1K"}, {"2048x2048", "2K"}, {"1536x1536", ""}} {
+		request.Output.Size = tc.size
+		params, err := flow.generationParams(request, config.ModelImageGeneration)
 		if tc.tier == "" {
 			if err == nil {
 				t.Fatal("unsupported size was accepted")
@@ -149,7 +144,7 @@ func TestStudioPixelSizesSelectAResolutionTier(t *testing.T) {
 			continue
 		}
 		if err != nil || params["resolution"] != tc.tier {
-			t.Fatalf("pixels %d: got %v, %v; want resolution %s", tc.pixels, params, err, tc.tier)
+			t.Fatalf("size %s: got %v, %v; want resolution %s", tc.size, params, err, tc.tier)
 		}
 	}
 }
@@ -181,7 +176,7 @@ func TestStudioDownloadWaitsForProgressAndRejectsTruncation(t *testing.T) {
 	}))
 	defer proxy.Close()
 	client := &http.Client{Timeout: 3 * time.Second}
-	resp, err := client.Get(proxy.URL + "?outputId=slow")
+	resp, err := client.Get(proxy.URL + "?output_id=slow")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -190,7 +185,7 @@ func TestStudioDownloadWaitsForProgressAndRejectsTruncation(t *testing.T) {
 	if err != nil || resp.StatusCode != http.StatusOK || string(body) != "xxxx" {
 		t.Fatalf("slow download: status %d, body %q, error %v", resp.StatusCode, body, err)
 	}
-	resp, err = client.Get(proxy.URL + "?outputId=short")
+	resp, err = client.Get(proxy.URL + "?output_id=short")
 	if err == nil {
 		_, err = io.ReadAll(resp.Body)
 		resp.Body.Close()
@@ -201,13 +196,12 @@ func TestStudioDownloadWaitsForProgressAndRejectsTruncation(t *testing.T) {
 }
 
 func TestStudioVideoGeneration(t *testing.T) {
-	token := strings.Repeat("s", 32)
 	cfg := &AppConfig{APIWorkflows: []APIWorkflow{{
 		ID: "t2v", AspectRatios: []string{"16:9", "9:16"}, DefaultAspect: "16:9",
 		Resolution: "480p", Resolutions: []string{"480p", "720p"},
 		Duration: &videoDuration{Default: 5, Min: 2, Max: 15},
 	}}}
-	media, err := NewMediaConfig(cfg, "minimax-h3", "video", token)
+	media, err := NewMediaConfig(cfg, "minimax-h3", config.ModelVideoGeneration)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -247,8 +241,7 @@ func TestStudioVideoGeneration(t *testing.T) {
 	request := func(method, path, body string, code int, contains string) *httptest.ResponseRecorder {
 		t.Helper()
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("X-Model-Console-Token", token)
-		req.Header.Set("X-Model-Console-User", "alice")
+		req.Header.Set("X-BFL-USER", "alice")
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != code || !strings.Contains(rec.Body.String(), contains) {
@@ -256,16 +249,15 @@ func TestStudioVideoGeneration(t *testing.T) {
 		}
 		return rec
 	}
-	const create = "/api/v1/generations"
-	const body = `{"workflowId":"t2v","prompt":"cat","params":{"resolution":"720p","durationSeconds":8}}`
-	request("GET", "/api/model-spec", "", 200, `"mode":"video_generation"`)
+	const create = "/v1/generations"
+	const body = `{"operation":"generate","prompt":"cat","output":{"resolution":"720p","duration_seconds":8}}`
 	request("POST", create, strings.Replace(body, ":8", ":1", 1), 400, "invalid_params")
-	request("POST", create, strings.Replace(body, ":8", ":5.5", 1), 400, "invalid_request")
+	request("POST", create, strings.Replace(body, ":8", ":5.5", 1), 400, "invalid_params")
 	request("POST", create, strings.Replace(body, "720p", "1080p", 1), 400, "invalid_params")
-	request("POST", create, strings.Replace(body, "t2v", "i2v", 1), 400, "invalid_workflow")
+	request("POST", create, strings.Replace(body, "generate", "edit", 1), 400, "invalid_request")
 	request("POST", create, body, 202, `"id":"video-job"`)
 	request("GET", create+"/video-job", "", 200, `"outputs":[{"id":"mp4"}]`)
-	out := request("GET", create+"/video-job/content?outputId=mp4", "", 200, "mp4 bytes")
+	out := request("GET", create+"/video-job/content?output_id=mp4", "", 200, "mp4 bytes")
 	if calls.Load() != 1 || out.Header().Get("Content-Type") != "video/mp4" {
 		t.Fatalf("Studio creates = %d, download headers = %v", calls.Load(), out.Header())
 	}

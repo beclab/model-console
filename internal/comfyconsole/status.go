@@ -10,10 +10,11 @@ import (
 
 // Status is the body of GET /api/status.
 type Status struct {
-	Ready   bool          `json:"ready"`
-	Models  ModelsStatus  `json:"models"`
-	Groups  []GroupStatus `json:"groups,omitempty"`
-	Backend BackendStatus `json:"backend"`
+	Ready       bool          `json:"ready"`
+	Models      ModelsStatus  `json:"models"`
+	Groups      []GroupStatus `json:"groups,omitempty"`
+	Backend     BackendStatus `json:"backend"`
+	modelsReady bool
 }
 
 // GroupStatus is one model group. State is StateAbsent while unselected,
@@ -115,7 +116,8 @@ func (c *Console) Status() Status {
 	}
 	// With groups, one installed group is enough: another may still be
 	// downloading after the user added it.
-	st.Ready = sharedDone && groupDone && st.Backend.State == BackendUp
+	st.modelsReady = sharedDone && groupDone
+	st.Ready = st.modelsReady && st.Backend.State == BackendUp
 	return st
 }
 
@@ -144,9 +146,7 @@ func (c *Console) Handler() http.Handler {
 	if c.opts.Media != nil {
 		c.registerMedia(m)
 	}
-	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, http.StatusOK, c.Status())
-	})
+	c.MountManagement(m)
 	m.HandleFunc("GET /livez", func(w http.ResponseWriter, _ *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 	})
@@ -158,15 +158,25 @@ func (c *Console) Handler() http.Handler {
 		}
 		writeJSON(w, code, map[string]bool{"ready": st.Ready})
 	})
+	m.Handle("GET /", c.UIHandler())
+	return m
+}
+
+func (c *Console) MountManagement(m *http.ServeMux) {
+	m.HandleFunc("GET /api/status", func(w http.ResponseWriter, _ *http.Request) {
+		writeJSON(w, http.StatusOK, c.Status())
+	})
 	m.HandleFunc("PUT /api/groups/{id}", func(w http.ResponseWriter, r *http.Request) {
 		c.groupChange(w, c.AddGroup(r.PathValue("id")))
 	})
 	m.HandleFunc("DELETE /api/groups/{id}", func(w http.ResponseWriter, r *http.Request) {
 		c.groupChange(w, c.RemoveGroup(r.PathValue("id")))
 	})
+}
+
+func (c *Console) UIHandler() http.Handler {
 	sub, _ := fs.Sub(staticFS, "static")
-	m.Handle("GET /", http.FileServer(http.FS(sub)))
-	return m
+	return http.FileServer(http.FS(sub))
 }
 
 func (c *Console) groupChange(w http.ResponseWriter, err error) {

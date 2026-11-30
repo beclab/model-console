@@ -15,6 +15,7 @@ import (
 	"github.com/llm-init/llm-init/internal/adapter/nullengine"
 	"github.com/llm-init/llm-init/internal/adapter/ollama"
 	"github.com/llm-init/llm-init/internal/adapter/proxy"
+	"github.com/llm-init/llm-init/internal/comfyconsole"
 	"github.com/llm-init/llm-init/internal/config"
 	"github.com/llm-init/llm-init/internal/obs"
 )
@@ -36,6 +37,12 @@ func New(cfg config.Config, metrics *obs.Metrics) (adapter.Adapter, error) {
 		return nullengine.New(), nil
 	case config.EngineOllama:
 		return ollama.NewAdapter(cfg), nil
+	case config.EngineComfyUI:
+		a, err := comfyconsole.NewAdapter(cfg)
+		if err != nil {
+			return nil, err
+		}
+		return a, nil
 	case config.EngineVLLM, config.EngineLlamaCpp, config.EngineSGLang, config.EngineFreeToken, config.EngineStrata, config.EngineEmbed, config.EngineClipEmbed, config.EngineMultimodalEmbed, config.EngineAudio, config.EngineOCR, config.EngineRerank, config.EngineMusic, config.EngineSystemOne:
 		a, err := proxy.NewAdapter(cfg, cfg.Engine.Kind)
 		if err != nil {
