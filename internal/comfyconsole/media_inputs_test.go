@@ -93,12 +93,12 @@ func TestStudioUploadsGenerationInputs(t *testing.T) {
 			handler := console.Handler()
 			post := func(inputs *generationInputs) *httptest.ResponseRecorder {
 				t.Helper()
-				body, err := json.Marshal(generationRequest{Operation: tc.operation, Prompt: "test", Inputs: inputs})
+				body, err := json.Marshal(generationRequest{DelegatedUser: "alice", Operation: tc.operation, Prompt: "test", Inputs: inputs})
 				if err != nil {
 					t.Fatal(err)
 				}
 				request := httptest.NewRequest(http.MethodPost, "/v1/generations", strings.NewReader(string(body)))
-				request.Header.Set("X-BFL-USER", "alice")
+				request.Header.Set("X-Caller-Appid", routerAppID)
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, request)
 				return rec

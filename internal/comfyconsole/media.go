@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
@@ -131,33 +132,52 @@ func (flow APIWorkflow) validate(mode config.ModelType) error {
 	return nil
 }
 
+// Olares uses the first eight hex digits of MD5("router") as the Market app ID.
+const routerAppID = "f3395cd5"
+
 func (c *Console) registerMedia(mux *http.ServeMux) {
-	mux.HandleFunc("POST "+moderoutes.PathMediaGenerations, requireMediaUser(c.createGeneration))
-	mux.HandleFunc("GET "+moderoutes.PathMediaGeneration, requireMediaUser(c.getGeneration))
-	mux.HandleFunc("GET "+moderoutes.PathMediaContent, requireMediaUser(c.getGenerationContent))
+	mux.HandleFunc("POST "+moderoutes.PathMediaGenerations, requireMediaRouter(c.createGeneration))
+	mux.HandleFunc("GET "+moderoutes.PathMediaGeneration, requireMediaRouter(requireMediaUser(c.getGeneration)))
+	mux.HandleFunc("GET "+moderoutes.PathMediaContent, requireMediaRouter(requireMediaUser(c.getGenerationContent)))
 }
 
-// requireMediaUser validates the ownership context provided by the trusted
-// shared entrance. An empty user could otherwise select Studio's local admin.
-func requireMediaUser(handler func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+// The shared gateway clears incoming caller IDs before injecting its verified ID.
+func requireMediaRouter(handler http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		user := r.Header.Get("X-BFL-USER")
-		if !studioUserPattern.MatchString(user) {
-			mediaError(w, http.StatusUnauthorized, "user_identity_required", "An authenticated Olares user is required")
+		callers := r.Header.Values("X-Caller-Appid")
+		if len(callers) != 1 || callers[0] != routerAppID {
+			mediaError(w, http.StatusForbidden, "media_router_required", "A verified Router caller is required")
 			return
 		}
-		handler(w, r, user)
+		handler(w, r)
 	}
 }
 
+func requireMediaUser(handler func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		users := query["delegated_user"]
+		if err != nil || len(users) != 1 || !studioUserPattern.MatchString(users[0]) {
+			mediaUserRequired(w)
+			return
+		}
+		handler(w, r, users[0])
+	}
+}
+
+func mediaUserRequired(w http.ResponseWriter) {
+	mediaError(w, http.StatusUnauthorized, "user_identity_required", "An authenticated Olares user is required")
+}
+
 type generationRequest struct {
-	Model     string            `json:"model,omitempty"`
-	Operation string            `json:"operation,omitempty"`
-	Prompt    string            `json:"prompt"`
-	Inputs    *generationInputs `json:"inputs,omitempty"`
-	N         *int              `json:"n,omitempty"`
-	Seed      *uint64           `json:"seed,omitempty"`
-	Output    struct {
+	DelegatedUser string            `json:"delegated_user"`
+	Model         string            `json:"model,omitempty"`
+	Operation     string            `json:"operation,omitempty"`
+	Prompt        string            `json:"prompt"`
+	Inputs        *generationInputs `json:"inputs,omitempty"`
+	N             *int              `json:"n,omitempty"`
+	Seed          *uint64           `json:"seed,omitempty"`
+	Output        struct {
 		AspectRatio string   `json:"aspect_ratio,omitempty"`
 		Resolution  string   `json:"resolution,omitempty"`
 		Size        string   `json:"size,omitempty"`
@@ -182,7 +202,7 @@ type studioJob struct {
 	Outputs []string `json:"outputs"`
 }
 
-func (c *Console) createGeneration(w http.ResponseWriter, r *http.Request, user string) {
+func (c *Console) createGeneration(w http.ResponseWriter, r *http.Request) {
 	var in generationRequest
 	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, studioMediaBodyLimit))
 	decoder.DisallowUnknownFields()
@@ -202,6 +222,11 @@ func (c *Console) createGeneration(w http.ResponseWriter, r *http.Request, user 
 			return
 		}
 		mediaError(w, http.StatusBadRequest, "invalid_request", "Invalid generation request")
+		return
+	}
+	user := in.DelegatedUser
+	if !studioUserPattern.MatchString(user) {
+		mediaUserRequired(w)
 		return
 	}
 	media := c.opts.Media

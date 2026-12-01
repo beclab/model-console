@@ -76,8 +76,7 @@ func TestStudioMediaGeneration(t *testing.T) {
 	handler := console.Handler()
 	request := func(method, path, user, body string, status int, contains string) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("X-BFL-USER", user)
+		req := newStudioMediaRequest(t, method, path, user, body)
 		response := httptest.NewRecorder()
 		handler.ServeHTTP(response, req)
 		if response.Code != status || !strings.Contains(response.Body.String(), contains) {
@@ -114,6 +113,9 @@ func TestStudioMediaGeneration(t *testing.T) {
 	request("POST", create, "alice", body, 202, `"id":"job-1"`)
 	request("GET", create+"/job-1", "alice", "", 200, `"outputs":[{"id":"image-1"}]`)
 	request("GET", create+"/job-1", "bob", "", 404, "studio_rejected")
+	request("GET", create+"/job-1", "", "", 401, "user_identity_required")
+	request("GET", create+"/job-1?delegated_user=alice&delegated_user=bob", "", "", 401, "user_identity_required")
+	request("GET", create+"/job-1?delegated_user=alice&delegated_user=%zz", "", "", 401, "user_identity_required")
 	request("GET", create+"/unrecognized", "alice", "", 502, "invalid_studio_response")
 	request("GET", create+"/unrecognized/content?output_id=image-1", "alice", "", 502, "invalid_studio_response")
 	request("GET", content+"different-image", "alice", "", 404, "not_found")
@@ -121,6 +123,56 @@ func TestStudioMediaGeneration(t *testing.T) {
 	image := request("GET", content+"image-1", "alice", "", 200, "image bytes")
 	if image.Header().Get("Content-Type") != "image/png" || creates.Load() != 1 {
 		t.Fatalf("content type = %q, Studio creates = %d", image.Header().Get("Content-Type"), creates.Load())
+	}
+}
+
+func newStudioMediaRequest(t *testing.T, method, path, user, body string) *http.Request {
+	t.Helper()
+	if method == http.MethodPost && user != "" {
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(body), &fields); err != nil {
+			t.Fatal(err)
+		}
+		fields["delegated_user"], _ = json.Marshal(user)
+		data, err := json.Marshal(fields)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body = string(data)
+	}
+
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("X-Caller-Appid", routerAppID)
+	if method == http.MethodGet && user != "" {
+		query := req.URL.Query()
+		query.Set("delegated_user", user)
+		req.URL.RawQuery = query.Encode()
+	}
+	return req
+}
+
+func TestStudioMediaRequiresVerifiedRouter(t *testing.T) {
+	mux := http.NewServeMux()
+	(&Console{}).registerMedia(mux)
+	for _, route := range []struct {
+		method, path, body string
+	}{
+		{http.MethodPost, "/v1/generations", `{"delegated_user":"alice"}`},
+		{http.MethodGet, "/v1/generations/job?delegated_user=alice", ""},
+		{http.MethodGet, "/v1/generations/job/content?delegated_user=alice", ""},
+	} {
+		for _, callers := range [][]string{nil, {"other-app"}, {routerAppID, routerAppID}} {
+			req := httptest.NewRequest(route.method, route.path, strings.NewReader(route.body))
+			req.Header.Set("X-BFL-USER", "alice")
+			for _, caller := range callers {
+				req.Header.Add("X-Caller-Appid", caller)
+			}
+			rec := httptest.NewRecorder()
+			mux.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "media_router_required") {
+				t.Errorf("%s %s with callers %v: got %d %s", route.method, route.path, callers, rec.Code, rec.Body)
+			}
+		}
 	}
 }
 
@@ -240,8 +292,7 @@ func TestStudioVideoGeneration(t *testing.T) {
 	handler := console.Handler()
 	request := func(method, path, body string, code int, contains string) *httptest.ResponseRecorder {
 		t.Helper()
-		req := httptest.NewRequest(method, path, strings.NewReader(body))
-		req.Header.Set("X-BFL-USER", "alice")
+		req := newStudioMediaRequest(t, method, path, "alice", body)
 		rec := httptest.NewRecorder()
 		handler.ServeHTTP(rec, req)
 		if rec.Code != code || !strings.Contains(rec.Body.String(), contains) {
