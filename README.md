@@ -22,6 +22,10 @@ Ollama-native routes, and capability-specific Audio, OCR, Translate, Embedding,
 Rerank, and Music endpoints. Requests are translated or proxied to Ollama,
 vLLM, llama.cpp, SGLang, FreeToken, or a sibling capability engine as appropriate.
 
+For streaming Ollama chat completions, set `stream_options.include_usage` to
+`true` to receive Ollama's prompt, completion, and total token counts in the
+last JSON chunk before `[DONE]`.
+
 ### 3. Engine lifecycle
 
 The sidecar gates engine startup until model files are ready, publishes engine

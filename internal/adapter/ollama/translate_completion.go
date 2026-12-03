@@ -171,11 +171,7 @@ func collectCompletionResponse(w http.ResponseWriter, body io.Reader, modelName 
 		Choices: []OpenAICompletionChoice{
 			{Index: 0, Text: fr.Response, FinishReason: finishReasonStop},
 		},
-		Usage: &OpenAIUsage{
-			PromptTokens:     fr.PromptEvalCount,
-			CompletionTokens: fr.EvalCount,
-			TotalTokens:      fr.PromptEvalCount + fr.EvalCount,
-		},
+		Usage: completionUsage(fr.PromptEvalCount, fr.EvalCount),
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)

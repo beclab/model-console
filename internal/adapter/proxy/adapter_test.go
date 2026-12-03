@@ -236,39 +236,46 @@ func TestProxy_ResponsesUpstream4xxPassthrough(t *testing.T) {
 
 func TestProxy_PassesThroughChatStreaming(t *testing.T) {
 	t.Parallel()
-	u := newUpstream(t)
-	a := newProxy(t, u, "target-model", config.EngineVLLM)
+	for _, path := range []string{"/v1/chat/completions", "/api/chat/completions"} {
+		t.Run(path, func(t *testing.T) {
+			u := newUpstream(t)
+			a := newProxy(t, u, "target-model", config.EngineLlamaCpp)
 
-	reqBody := []byte(`{"model":"old-name","messages":[{"role":"user","content":"hi"}],"stream":true}`)
-	req := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(reqBody))
-	req.Header.Set("Authorization", "Bearer secret")
-	req.ContentLength = int64(len(reqBody))
-	rec := httptest.NewRecorder()
-	a.OpenAIHandler(config.Config{}).ServeHTTP(rec, req)
+			reqBody := `{"model":"old-name","messages":[{"role":"user","content":"hi"}],"stream":true}`
+			req := httptest.NewRequest(http.MethodPost, path+"?trace=abc", strings.NewReader(reqBody))
+			req.Header.Set("Authorization", "Bearer secret")
+			rec := httptest.NewRecorder()
+			a.OpenAIHandler(config.Config{}).ServeHTTP(rec, req)
 
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
-	}
-	if !strings.Contains(rec.Body.String(), "data: [DONE]") {
-		t.Errorf("missing SSE [DONE]: %q", rec.Body.String())
-	}
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d body=%s", rec.Code, rec.Body.String())
+			}
+			if ct := rec.Header().Get("Content-Type"); ct != "text/event-stream" {
+				t.Errorf("Content-Type=%q want text/event-stream", ct)
+			}
+			stream := rec.Body.String()
+			if !strings.Contains(stream, `"content":"hi"`) || !strings.HasSuffix(stream, "data: [DONE]\n\n") {
+				t.Errorf("incomplete SSE stream: %q", stream)
+			}
 
-	if len(u.gotRequests) != 1 {
-		t.Fatalf("expected 1 upstream request, got %d", len(u.gotRequests))
-	}
-	got := u.gotRequests[0]
-	if got.path != "/v1/chat/completions" {
-		t.Errorf("upstream path=%q", got.path)
-	}
-	var bodyJSON map[string]any
-	if err := json.Unmarshal(got.body, &bodyJSON); err != nil {
-		t.Fatalf("body not JSON: %v\n%s", err, got.body)
-	}
-	if bodyJSON["model"] != "target-model" {
-		t.Errorf("model not rewritten: %v", bodyJSON["model"])
-	}
-	if got.headers.Get("Authorization") != "" {
-		t.Errorf("Authorization should be stripped, got %q", got.headers.Get("Authorization"))
+			if len(u.gotRequests) != 1 {
+				t.Fatalf("expected 1 upstream request, got %d", len(u.gotRequests))
+			}
+			got := u.gotRequests[0]
+			if got.path != "/v1/chat/completions" || got.rawQuery != "trace=abc" {
+				t.Errorf("upstream URL=%s?%s", got.path, got.rawQuery)
+			}
+			var bodyJSON map[string]any
+			if err := json.Unmarshal(got.body, &bodyJSON); err != nil {
+				t.Fatalf("body not JSON: %v\n%s", err, got.body)
+			}
+			if bodyJSON["model"] != "target-model" {
+				t.Errorf("model not rewritten: %v", bodyJSON["model"])
+			}
+			if got.headers.Get("Authorization") != "" {
+				t.Errorf("Authorization should be stripped, got %q", got.headers.Get("Authorization"))
+			}
+		})
 	}
 }
 
