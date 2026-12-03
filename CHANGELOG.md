@@ -130,6 +130,10 @@ and the project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2.
 
 ### Fixed
 
+- Ollama chat completion streams now return the engine's final token counts
+  when the client requests `stream_options.include_usage`. Router can record
+  usage for streamed calls, and clients can use it to calculate throughput.
+
 - The model card's `extensions.capacity` now follows an engine whose pod an
   upgrade replaced. The capacity reporter re-read the engine only on a
   readiness dip or a relaunch this process asked for, and a replaced pod

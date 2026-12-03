@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -164,6 +165,97 @@ func TestChat_StreamingHappyPath(t *testing.T) {
 	}
 	if f.gotBody["keep_alive"] != "10m" {
 		t.Errorf("keep_alive=%v", f.gotBody["keep_alive"])
+	}
+}
+
+func TestChat_StreamUsage(t *testing.T) {
+	t.Parallel()
+	const include = `,"stream_options":{"include_usage":true}`
+	const exclude = `,"stream_options":{"include_usage":false}`
+	tool := map[string]any{"function": map[string]any{"name": "get_weather", "arguments": map[string]any{}}}
+	for _, tc := range []struct {
+		name, options, finish string
+		output                int64
+		wantUsage             bool
+	}{
+		{"requested", include, "stop", 7, true},
+		{"tool call", include, "tool_calls", 12, true},
+		{"zero output", include, "stop", 0, true},
+		{"default", "", "stop", 7, false},
+		{"disabled", exclude, "stop", 7, false},
+		{"invalid option", `,"stream_options":{"include_usage":"true"}`, "stop", 7, false},
+		{"upstream ended before done", include, "", 7, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			fake := &chatFake{}
+			if tc.output > 0 {
+				fake.frames = append(fake.frames, map[string]any{"message": map[string]any{"content": "Hello"}, "done": false})
+			}
+			if tc.finish != "" {
+				done := map[string]any{"done": true, "prompt_eval_count": 27, "eval_count": tc.output}
+				if tc.finish == "tool_calls" {
+					done["message"] = map[string]any{"tool_calls": []any{tool}}
+				}
+				fake.frames = append(fake.frames, done)
+			}
+			cfg := config.Config{
+				Engine: config.Engine{Kind: config.EngineOllama, URL: startChatFake(t, fake)},
+				Model:  config.Model{Name: "gemma4:26b"},
+			}
+			body := `{"messages":[{"role":"user","content":"hi"}],"stream":true` + tc.options + "}"
+			rec := httptest.NewRecorder()
+			NewAdapter(cfg).OpenAIHandler(cfg).ServeHTTP(rec,
+				httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body)))
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status=%d: %s", rec.Code, rec.Body.String())
+			}
+			events := strings.Split(strings.TrimSpace(rec.Body.String()), "\n\n")
+			if events[len(events)-1] != "data: [DONE]" {
+				t.Fatalf("unexpected SSE terminator: %q", events[len(events)-1])
+			}
+			var usage map[string]int64
+			var finish, id string
+			for i, event := range events[:len(events)-1] {
+				var chunk struct {
+					OpenAIChatResponse
+					Usage json.RawMessage `json:"usage"`
+				}
+				if err := json.Unmarshal([]byte(strings.TrimPrefix(event, "data: ")), &chunk); err != nil {
+					t.Fatal(err)
+				}
+				if i == 0 {
+					id = chunk.ID
+				}
+				if id == "" || chunk.ID != id || chunk.Model != cfg.Model.Name || chunk.Object != objectChatCompletionChunk {
+					t.Fatalf("unexpected chunk identity: %s", event)
+				}
+				if chunk.Usage != nil && string(chunk.Usage) != "null" {
+					if i != len(events)-2 || chunk.Choices == nil || len(chunk.Choices) != 0 || finish == "" {
+						t.Fatalf("unexpected usage frame or position: %s", event)
+					}
+					if err := json.Unmarshal(chunk.Usage, &usage); err != nil {
+						t.Fatal(err)
+					}
+					continue
+				}
+				if (tc.options == include) != (string(chunk.Usage) == "null") {
+					t.Fatalf("unexpected usage on ordinary chunk: %s", event)
+				}
+				if len(chunk.Choices) != 1 {
+					t.Fatalf("unexpected choices: %s", event)
+				}
+				finish = chunk.Choices[0].FinishReason
+			}
+			if finish != tc.finish || (usage != nil) != tc.wantUsage {
+				t.Fatalf("finish_reason=%q usage=%v", finish, usage)
+			}
+			if tc.wantUsage && !maps.Equal(usage, map[string]int64{
+				"prompt_tokens": 27, "completion_tokens": tc.output, "total_tokens": 27 + tc.output,
+			}) {
+				t.Errorf("usage=%v", usage)
+			}
+		})
 	}
 }
 

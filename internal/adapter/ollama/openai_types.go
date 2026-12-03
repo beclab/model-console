@@ -24,9 +24,17 @@ package ollama
 // OpenAIUsage matches OpenAI's usage envelope. Embeddings only populate
 // PromptTokens + TotalTokens; chat / completion populate all three.
 type OpenAIUsage struct {
-	PromptTokens     int64 `json:"prompt_tokens"`
-	CompletionTokens int64 `json:"completion_tokens,omitempty"`
-	TotalTokens      int64 `json:"total_tokens"`
+	PromptTokens     int64  `json:"prompt_tokens"`
+	CompletionTokens *int64 `json:"completion_tokens,omitempty"`
+	TotalTokens      int64  `json:"total_tokens"`
+}
+
+func completionUsage(prompt, completion int64) *OpenAIUsage {
+	return &OpenAIUsage{
+		PromptTokens:     prompt,
+		CompletionTokens: &completion,
+		TotalTokens:      prompt + completion,
+	}
 }
 
 // ──────────────────────────────────────────────────────────────────────

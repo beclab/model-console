@@ -68,7 +68,9 @@ func (a *Adapter) handleChat(w http.ResponseWriter, r *http.Request) {
 	defer resp.Body.Close()
 
 	if stream {
-		streamChatResponse(w, resp.Body, a.cfg.Model.Name)
+		options, _ := openaiReq["stream_options"].(map[string]any)
+		includeUsage, _ := options["include_usage"].(bool)
+		streamChatResponse(w, resp.Body, a.cfg.Model.Name, includeUsage)
 		return
 	}
 	collectChatResponse(w, resp.Body, a.cfg.Model.Name)
@@ -292,9 +294,9 @@ func normalizeStop(v any) []any {
 //     thinking-capable model in default-think mode floods the client
 //     with role-only chunks (the symptom seen in the OpenWebUI hang
 //     report — see `Thinking` field comment on ollamaChatChunk).
-//   - The terminal frame emits an empty `delta` and
-//     `finish_reason:"stop"`, then "data: [DONE]\n\n".
-func streamChatResponse(w http.ResponseWriter, body io.Reader, modelName string) {
+//   - After the finish reason, an opted-in stream emits the terminal
+//     Ollama token counts in a separate chunk with empty choices, then [DONE].
+func streamChatResponse(w http.ResponseWriter, body io.Reader, modelName string, includeUsage bool) {
 	flusher, _ := w.(http.Flusher)
 	w.Header().Set("Content-Type", "text/event-stream")
 	w.Header().Set("Cache-Control", "no-cache")
@@ -308,14 +310,23 @@ func streamChatResponse(w http.ResponseWriter, body io.Reader, modelName string)
 	created := time.Now().Unix()
 	scanner := bufio.NewScanner(body)
 	scanner.Buffer(make([]byte, 64*1024), 4<<20) // raise to 4 MiB; long lines from Ollama do happen
-	emit := func(choice OpenAIChatChoice) {
-		writeSSEChunk(w, OpenAIChatResponse{
+	emit := func(choices []OpenAIChatChoice, usage *OpenAIUsage) {
+		chunk := OpenAIChatResponse{
 			ID:      id,
 			Object:  objectChatCompletionChunk,
 			Created: created,
 			Model:   modelName,
-			Choices: []OpenAIChatChoice{choice},
-		})
+			Choices: choices,
+		}
+		if includeUsage {
+			// OpenAI includes usage: null on ordinary chunks of an opted-in stream.
+			writeSSEChunk(w, struct {
+				OpenAIChatResponse
+				Usage *OpenAIUsage `json:"usage"`
+			}{chunk, usage})
+		} else {
+			writeSSEChunk(w, chunk)
+		}
 		if flusher != nil {
 			flusher.Flush()
 		}
@@ -352,7 +363,7 @@ func streamChatResponse(w http.ResponseWriter, body io.Reader, modelName string)
 				delta.Role = roleAssistant
 				roleEmitted = true
 			}
-			emit(OpenAIChatChoice{Index: 0, Delta: delta})
+			emit([]OpenAIChatChoice{{Index: 0, Delta: delta}}, nil)
 		}
 		// Second: if this frame closed the stream, emit tool_calls (when
 		// present) then the terminal stop chunk and exit.
@@ -362,17 +373,20 @@ func streamChatResponse(w http.ResponseWriter, body io.Reader, modelName string)
 				if !roleEmitted {
 					delta.Role = roleAssistant
 				}
-				emit(OpenAIChatChoice{Index: 0, Delta: delta})
+				emit([]OpenAIChatChoice{{Index: 0, Delta: delta}}, nil)
 			}
 			finish := finishReasonStop
 			if len(bufferedTools) > 0 {
 				finish = finishReasonToolCalls
 			}
-			emit(OpenAIChatChoice{
+			emit([]OpenAIChatChoice{{
 				Index:        0,
 				Delta:        &OpenAIChatMessage{},
 				FinishReason: finish,
-			})
+			}}, nil)
+			if includeUsage {
+				emit([]OpenAIChatChoice{}, completionUsage(fr.PromptEvalCount, fr.EvalCount))
+			}
 			break
 		}
 		// Pure heartbeat / role-only frames (no payload, not done)
@@ -425,11 +439,7 @@ func collectChatResponse(w http.ResponseWriter, body io.Reader, modelName string
 				FinishReason: chatFinishReason(fr.Message.ToolCalls),
 			},
 		},
-		Usage: &OpenAIUsage{
-			PromptTokens:     fr.PromptEvalCount,
-			CompletionTokens: fr.EvalCount,
-			TotalTokens:      fr.PromptEvalCount + fr.EvalCount,
-		},
+		Usage: completionUsage(fr.PromptEvalCount, fr.EvalCount),
 	}
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(resp)
