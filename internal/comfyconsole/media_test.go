@@ -142,38 +142,12 @@ func newStudioMediaRequest(t *testing.T, method, path, user, body string) *http.
 	}
 
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
-	req.Header.Set("X-Caller-Appid", routerAppID)
 	if method == http.MethodGet && user != "" {
 		query := req.URL.Query()
 		query.Set("delegated_user", user)
 		req.URL.RawQuery = query.Encode()
 	}
 	return req
-}
-
-func TestStudioMediaRequiresVerifiedRouter(t *testing.T) {
-	mux := http.NewServeMux()
-	(&Console{}).registerMedia(mux)
-	for _, route := range []struct {
-		method, path, body string
-	}{
-		{http.MethodPost, "/v1/generations", `{"delegated_user":"alice"}`},
-		{http.MethodGet, "/v1/generations/job?delegated_user=alice", ""},
-		{http.MethodGet, "/v1/generations/job/content?delegated_user=alice", ""},
-	} {
-		for _, callers := range [][]string{nil, {"other-app"}, {routerAppID, routerAppID}} {
-			req := httptest.NewRequest(route.method, route.path, strings.NewReader(route.body))
-			req.Header.Set("X-BFL-USER", "alice")
-			for _, caller := range callers {
-				req.Header.Add("X-Caller-Appid", caller)
-			}
-			rec := httptest.NewRecorder()
-			mux.ServeHTTP(rec, req)
-			if rec.Code != http.StatusForbidden || !strings.Contains(rec.Body.String(), "media_router_required") {
-				t.Errorf("%s %s with callers %v: got %d %s", route.method, route.path, callers, rec.Code, rec.Body)
-			}
-		}
-	}
 }
 
 func TestStudioPixelSizesSelectAResolutionTier(t *testing.T) {

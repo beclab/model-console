@@ -132,25 +132,10 @@ func (flow APIWorkflow) validate(mode config.ModelType) error {
 	return nil
 }
 
-// Olares uses the first eight hex digits of MD5("router") as the Market app ID.
-const routerAppID = "f3395cd5"
-
 func (c *Console) registerMedia(mux *http.ServeMux) {
-	mux.HandleFunc("POST "+moderoutes.PathMediaGenerations, requireMediaRouter(c.createGeneration))
-	mux.HandleFunc("GET "+moderoutes.PathMediaGeneration, requireMediaRouter(requireMediaUser(c.getGeneration)))
-	mux.HandleFunc("GET "+moderoutes.PathMediaContent, requireMediaRouter(requireMediaUser(c.getGenerationContent)))
-}
-
-// The shared gateway clears incoming caller IDs before injecting its verified ID.
-func requireMediaRouter(handler http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		callers := r.Header.Values("X-Caller-Appid")
-		if len(callers) != 1 || callers[0] != routerAppID {
-			mediaError(w, http.StatusForbidden, "media_router_required", "A verified Router caller is required")
-			return
-		}
-		handler(w, r)
-	}
+	mux.HandleFunc("POST "+moderoutes.PathMediaGenerations, c.createGeneration)
+	mux.HandleFunc("GET "+moderoutes.PathMediaGeneration, requireMediaUser(c.getGeneration))
+	mux.HandleFunc("GET "+moderoutes.PathMediaContent, requireMediaUser(c.getGenerationContent))
 }
 
 func requireMediaUser(handler func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {

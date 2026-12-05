@@ -98,7 +98,6 @@ func TestStudioUploadsGenerationInputs(t *testing.T) {
 					t.Fatal(err)
 				}
 				request := httptest.NewRequest(http.MethodPost, "/v1/generations", strings.NewReader(string(body)))
-				request.Header.Set("X-Caller-Appid", routerAppID)
 				rec := httptest.NewRecorder()
 				handler.ServeHTTP(rec, request)
 				return rec
