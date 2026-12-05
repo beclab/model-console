@@ -53,6 +53,7 @@ type Config struct {
 
 	Runtime Runtime
 	Log     Log
+	Comfy   ComfyOptions
 
 	// ModelName is MODEL_NAME (deployment identity / OpenAI alias). It
 	// seeds ModelSpec.Name in the env-synthesised spec; once disk wins
@@ -255,6 +256,12 @@ func Load(g Getenv) (Config, error) {
 	l := &loader{g: g}
 	l.loadRemovedEnvs()
 	l.loadEngine()
+	if l.c.Engine.Kind == EngineComfyUI {
+		var err error
+		l.c.Comfy, err = LoadComfyOptions(g)
+		l.collect(err)
+		l.c.Engine.URL = l.c.Comfy.URL
+	}
 	l.loadEngineArgs()
 	l.loadModel()
 	l.loadSources()

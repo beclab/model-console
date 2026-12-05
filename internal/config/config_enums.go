@@ -22,6 +22,7 @@ const (
 	EngineRerank          EngineKind = "rerank"
 	EngineMusic           EngineKind = "music"
 	EngineSystemOne       EngineKind = "systemone"
+	EngineComfyUI         EngineKind = "comfyui"
 )
 
 // AllEngineKinds lists every supported engine; used for env validation.
@@ -40,6 +41,7 @@ var AllEngineKinds = []string{
 	string(EngineRerank),
 	string(EngineMusic),
 	string(EngineSystemOne),
+	string(EngineComfyUI),
 }
 
 // SourceKind enumerates how llm-init obtains the model bytes. The four
@@ -85,6 +87,8 @@ const (
 	ModelTranslate       ModelType = "translate"
 	ModelMusicGeneration ModelType = "music_generation"
 	ModelSystemOne       ModelType = "system_one"
+	ModelImageGeneration ModelType = "image_generation"
+	ModelVideoGeneration ModelType = "video_generation"
 )
 
 // Defaults applied when the corresponding env is unset.
@@ -163,7 +167,7 @@ const (
 // the named constants above so a one-line edit to the constant
 // rotates the entire enum.
 var (
-	allowedModelType     = []string{string(ModelChat), string(ModelEmbedding), string(ModelAudio), string(ModelTTS), string(ModelOCR), string(ModelRerank), string(ModelTranslate), string(ModelMusicGeneration), string(ModelSystemOne)}
+	allowedModelType     = []string{string(ModelChat), string(ModelEmbedding), string(ModelAudio), string(ModelTTS), string(ModelOCR), string(ModelRerank), string(ModelTranslate), string(ModelMusicGeneration), string(ModelSystemOne), string(ModelImageGeneration), string(ModelVideoGeneration)}
 	allowedVerifyLevel   = []string{"size", "sha256"}
 	allowedVerifyOnDrift = []string{VerifyOnDriftReport, VerifyOnDriftFollow}
 	allowedLogLevel      = []string{LogLevelDebug, LogLevelInfo, LogLevelWarn, LogLevelError}

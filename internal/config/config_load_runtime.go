@@ -7,8 +7,12 @@ import (
 )
 
 func (l *loader) loadRuntime() {
+	port := defaultPort
+	if l.c.Engine.Kind == EngineComfyUI {
+		port = ComfyDefaultPort
+	}
 	if v, err := parseIntInRange("PORT",
-		stringDefault(l.g, "PORT", ""), defaultPort, 1, 65535); err != nil {
+		stringDefault(l.g, "PORT", ""), port, 1, 65535); err != nil {
 		l.collect(err)
 	} else {
 		l.c.Runtime.Port = v
