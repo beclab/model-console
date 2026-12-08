@@ -15,6 +15,7 @@ package controlplane
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"time"
 
@@ -76,6 +77,12 @@ type Options struct {
 	// to rebuild the verdict from a phase and an engine probe of their
 	// own, which is how they came to disagree.
 	Readiness ReadinessProbe
+
+	// EngineSpec is the capability report for an in-process engine adapter.
+	EngineSpec json.RawMessage
+
+	// UI serves an engine-specific console on the shared control-plane mux.
+	UI http.Handler
 
 	Retry   RetryFunc // nil → /api/retry returns 503 lifecycle_not_wired
 	NowFunc func() time.Time
@@ -235,6 +242,13 @@ func (s *Server) buildMux() *http.ServeMux {
 	// Router scraping during boot can stage its upsert before
 	// /readyz flips.
 	m.HandleFunc("GET /api/model-spec", s.handleModelSpec)
+	m.HandleFunc("GET /api/engine-spec", func(w http.ResponseWriter, r *http.Request) {
+		if len(s.opts.EngineSpec) == 0 {
+			http.NotFound(w, r)
+			return
+		}
+		writeJSON(w, http.StatusOK, s.opts.EngineSpec)
+	})
 	// PUT replaces the spec wholesale: validate, persist to disk, and
 	// serve the new value immediately. Powers the dashboard editor.
 	m.HandleFunc("PUT /api/model-spec", s.handlePutModelSpec)
@@ -265,7 +279,11 @@ func (s *Server) buildMux() *http.ServeMux {
 	}
 
 	// Static UI (registered by ui.go via attachUI).
-	s.attachUI(m)
+	if s.opts.UI != nil {
+		m.Handle("/", s.opts.UI)
+	} else {
+		s.attachUI(m)
+	}
 
 	// Diag endpoints (v1.0.7 Track P.1). Registered before
 	// dataplane so its routes never collide with /v1/* matching;

@@ -6,6 +6,9 @@ import "fmt"
 // the v1.1 source kinds.
 func (c Config) validateCrossField() error {
 	var errs []error
+	if c.Engine.Kind == EngineComfyUI && c.Model.Type != ModelImageGeneration && c.Model.Type != ModelVideoGeneration {
+		return fmt.Errorf("ENGINE_KIND=comfyui requires MODEL_MODE=image_generation or video_generation")
+	}
 
 	main := mainSource(c.Sources)
 	if main == nil {

@@ -75,9 +75,20 @@ const (
 	PathMusicFormat      = "/v1/music/formats/{id}"
 	PathMusicDrafts      = "/v1/music/drafts"
 	PathMusicDraft       = "/v1/music/drafts/{id}"
+	PathMediaGenerations = "/v1/generations"
+	PathMediaGeneration  = "/v1/generations/{id}"
+	PathMediaContent     = "/v1/generations/{id}/content"
 )
 
+var mediaRoutes = []Route{
+	{http.MethodPost, PathMediaGenerations},
+	{http.MethodGet, PathMediaGeneration},
+	{http.MethodGet, PathMediaContent},
+}
+
 var declared = map[config.ModelType][]Route{
+	config.ModelImageGeneration: mediaRoutes,
+	config.ModelVideoGeneration: mediaRoutes,
 	config.ModelEmbedding: {
 		{http.MethodGet, PathModels},
 		{http.MethodPost, PathEmbeddings},

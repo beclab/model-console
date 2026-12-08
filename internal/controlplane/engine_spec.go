@@ -1,8 +1,10 @@
 package controlplane
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -159,6 +161,10 @@ type engineSpecReport struct {
 // engineEndpoints returns an empty report if the engine is down or serves no valid spec; the catalog must not fail on the engine.
 func (s *Server) engineEndpoints() engineSpecReport {
 	cfg := s.config()
+	if len(s.opts.EngineSpec) != 0 {
+		report, _ := parseEngineSpec(bytes.NewReader(s.opts.EngineSpec), cfg.Model.Name)
+		return report
+	}
 	if cfg.Engine.URL == "" {
 		// No sibling to ask, so nothing is pending: this deployment's data
 		// plane is whatever llm-init's own catalog says it is.
@@ -263,8 +269,12 @@ func fetchEngineSpec(engineURL, configuredModel string) (engineSpecReport, engin
 			result: specFetchHTTPStatus, detail: strconv.Itoa(resp.StatusCode),
 		}
 	}
+	return parseEngineSpec(resp.Body, configuredModel)
+}
+
+func parseEngineSpec(body io.Reader, configuredModel string) (engineSpecReport, engineSpecOutcome) {
 	var spec engineSpec
-	if err := json.NewDecoder(resp.Body).Decode(&spec); err != nil {
+	if err := json.NewDecoder(body).Decode(&spec); err != nil {
 		// An engine that serves this path meant to declare something, so a
 		// body that will not parse is a broken report rather than an absent
 		// one, and the static rows are not a safe stand-in for it.

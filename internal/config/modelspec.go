@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/llm-init/llm-init/internal/handoff"
@@ -501,14 +502,9 @@ func ParseModelSpecBytes(data []byte, source string) (ModelSpec, error) {
 func validateModelSpec(spec ModelSpec, source string) (ModelSpec, error) {
 	var errs []error
 	if spec.Mode == "" {
-		errs = append(errs, fmt.Errorf("model-spec.json (%s): mode is required (chat | embedding | audio | tts | ocr | rerank | translate | music_generation | system_one)", source))
-	} else if spec.Mode != string(ModelChat) && spec.Mode != string(ModelEmbedding) &&
-		spec.Mode != string(ModelAudio) && spec.Mode != string(ModelTTS) &&
-		spec.Mode != string(ModelOCR) && spec.Mode != string(ModelRerank) && spec.Mode != string(ModelTranslate) &&
-		spec.Mode != string(ModelMusicGeneration) && spec.Mode != string(ModelSystemOne) {
-		errs = append(errs, fmt.Errorf(
-			"model-spec.json (%s): mode %q must be \"chat\", \"embedding\", \"audio\", \"tts\", \"ocr\", \"rerank\", \"translate\", \"music_generation\" or \"system_one\"",
-			source, spec.Mode))
+		errs = append(errs, fmt.Errorf("model-spec.json (%s): mode is required (%s)", source, strings.Join(allowedModelType, " | ")))
+	} else if !slices.Contains(allowedModelType, spec.Mode) {
+		errs = append(errs, fmt.Errorf("model-spec.json (%s): mode %q must be one of %s", source, spec.Mode, strings.Join(allowedModelType, ", ")))
 	}
 	if spec.ContextSize < 0 {
 		errs = append(errs, fmt.Errorf("model-spec.json (%s): context_size: %d must be >= 0", source, spec.ContextSize))
