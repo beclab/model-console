@@ -128,7 +128,7 @@ func Mount(mux *http.ServeMux, opts Options) {
 		// TTS engines can load a disk-backed voice catalog before their
 		// synthesis backend is ready. The engine owns catalog readiness.
 		if mode == config.ModelTTS && r.Method == http.MethodGet &&
-			(r.URL.Path == "/v1/voices" || r.URL.Path == "/v1/audio/voices") {
+			(r.URL.Path == pathVoices || r.URL.Path == pathAudio+"/voices") {
 			h.ServeHTTP(w, r)
 			return
 		}

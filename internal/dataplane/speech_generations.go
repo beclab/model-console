@@ -17,11 +17,14 @@ const routerCallerAppID = "f3395cd5"
 var speechGenerationUser = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 var speechGenerationID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,128}$`)
 
+// SpeechGenerationsProxy forwards Router speech jobs to the local Voice service.
 type SpeechGenerationsProxy struct {
 	target *url.URL
 	token  string
 }
 
+// NewSpeechGenerationsProxy validates the Voice origin and its service token.
+// When both settings are empty, speech job forwarding is disabled.
 func NewSpeechGenerationsProxy(address, token string) (*SpeechGenerationsProxy, error) {
 	if address == "" && token == "" {
 		return nil, nil
@@ -35,6 +38,7 @@ func NewSpeechGenerationsProxy(address, token string) (*SpeechGenerationsProxy, 
 	return &SpeechGenerationsProxy{target: target, token: token}, nil
 }
 
+// Mount registers the speech job submission, status, and content routes.
 func (p *SpeechGenerationsProxy) Mount(mux *http.ServeMux) {
 	mux.Handle("POST /v1/generations", p)
 	mux.Handle("GET /v1/generations/{id}", p)
@@ -97,7 +101,14 @@ func (p *SpeechGenerationsProxy) ServeHTTP(w http.ResponseWriter, r *http.Reques
 }
 
 func writeOpenAIError(w http.ResponseWriter, status int, code, message string) {
+	type errorDetail struct {
+		Code    string `json:"code"`
+		Message string `json:"message"`
+	}
+	response := struct {
+		Error errorDetail `json:"error"`
+	}{Error: errorDetail{Code: code, Message: message}}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
-	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"code": code, "message": message}})
+	_ = json.NewEncoder(w).Encode(response)
 }
