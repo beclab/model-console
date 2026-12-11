@@ -123,7 +123,17 @@ func Mount(mux *http.ServeMux, opts Options) {
 	mux.Handle("POST /v1/messages/count_tokens", anthropicInstrumented)
 
 	h := opts.Adapter.OpenAIHandler(opts.Config)
-	guarded := ModeGuard(mode, NotReadyGuard(opts.Ready, opts.Manager, budget(h)))
+	inference := NotReadyGuard(opts.Ready, opts.Manager, budget(h))
+	guarded := ModeGuard(mode, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// TTS engines can load a disk-backed voice catalog before their
+		// synthesis backend is ready. The engine owns catalog readiness.
+		if mode == config.ModelTTS && r.Method == http.MethodGet &&
+			(r.URL.Path == pathVoices || r.URL.Path == pathAudio+"/voices") {
+			h.ServeHTTP(w, r)
+			return
+		}
+		inference.ServeHTTP(w, r)
+	}))
 	// Order matters: observe() wraps the *result* of notReadyGuard so a
 	// 503 from the guard still counts as a dataplane request. If we put
 	// observe() inside the guard a not-ready bounce would be invisible

@@ -346,8 +346,19 @@ func run(args []string, stdout, stderr *os.File, getenv config.Getenv) int {
 	// Optional side surfaces that need the engine (e.g. translate) are
 	// composed here so controlplane stays unaware of feature packages.
 	var dataPlane controlplane.DataPlaneRegistrar
+	var speechGenerations *dataplane.SpeechGenerationsProxy
+	if cfg.Model.Type == config.ModelTTS && cfg.Engine.Kind != "" {
+		speechGenerations, err = dataplane.NewSpeechGenerationsProxy(getenv("VOICE_GENERATIONS_URL"), getenv("VOICE_GENERATIONS_TOKEN"))
+		if err != nil {
+			fmt.Fprintln(stderr, err)
+			return 1
+		}
+	}
 	if cfg.Engine.Kind != "" {
 		dataPlane = func(m *http.ServeMux) {
+			if speechGenerations != nil {
+				speechGenerations.Mount(m)
+			}
 			dataplane.Mount(m, dataplane.Options{
 				Ready:   lc.Ready,
 				Manager: mgr,
@@ -416,7 +427,8 @@ func run(args []string, stdout, stderr *os.File, getenv config.Getenv) int {
 			})
 			return nil
 		},
-		DataPlane: dataPlane,
+		DataPlane:         dataPlane,
+		SpeechGenerations: speechGenerations != nil,
 		Diag: func(m *http.ServeMux) {
 			diag.Mount(m, &diag.Handler{
 				Adapter: ad,

@@ -101,6 +101,34 @@ func TestMount_NotReady503(t *testing.T) {
 	}
 }
 
+func TestMount_TTSVoiceCatalogDuringLoad(t *testing.T) {
+	t.Parallel()
+	mux := http.NewServeMux()
+	Mount(mux, Options{
+		Ready:   func() bool { return false },
+		Adapter: &fakeAdapter{},
+		Config:  config.Config{Model: config.Model{Type: config.ModelTTS}},
+	})
+	for _, tc := range []struct {
+		method string
+		path   string
+		status int
+	}{
+		{http.MethodGet, "/v1/voices", http.StatusOK},
+		{http.MethodGet, "/v1/audio/voices?model=breeze", http.StatusOK},
+		{http.MethodGet, "/v1/voices/existing", http.StatusServiceUnavailable},
+		{http.MethodGet, "/v1/models", http.StatusServiceUnavailable},
+		{http.MethodPost, "/v1/audio/voices", http.StatusServiceUnavailable},
+		{http.MethodPost, "/v1/audio/speech", http.StatusServiceUnavailable},
+	} {
+		rec := httptest.NewRecorder()
+		mux.ServeHTTP(rec, httptest.NewRequest(tc.method, tc.path, nil))
+		if rec.Code != tc.status {
+			t.Errorf("%s %s: got %d want %d", tc.method, tc.path, rec.Code, tc.status)
+		}
+	}
+}
+
 func TestMount_ReadyDelegatesToAdapter(t *testing.T) {
 	t.Parallel()
 	fa := &fakeAdapter{}
