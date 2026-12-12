@@ -130,17 +130,6 @@ and the project adheres to [Semantic Versioning 2.0](https://semver.org/spec/v2.
 
 ### Fixed
 
-- A download no longer fails when the Hugging Face mirror times out on
-  HEAD. The Olares mirror answers HEAD with 504 after about 15 s for
-  a file it has not cached yet, while GET on the same URL works. HEAD is now
-  retried twice with backoff on 5xx, 408/429, timeouts and connection
-  resets. If it still fails and the expected size is known (as in every
-  `llm-init comfyui` app config), the download goes on with GET. Resume
-  from `.part` and sha256 verification are unchanged.
-
-- CI and the Docker builder use Go 1.26.12, which fixes the `net/http`
-  findings GO-2026-7037, GO-2026-7049, GO-2026-7051 and GO-2026-7052.
-
 - Ollama chat completion streams now return the engine's final token counts
   when the client requests `stream_options.include_usage`. Router can record
   usage for streamed calls, and clients can use it to calculate throughput.
