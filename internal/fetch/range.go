@@ -205,7 +205,8 @@ func (d *defaultDownloader) Download(ctx context.Context, opts RangeOptions, sin
 
 	// Probe the upstream to learn ETag + size. HEAD is cheap and avoids
 	// downloading anything until we know whether resume is possible. If
-	// HEAD is not allowed (some mirrors), fall through to GET-on-demand.
+	// HEAD is not allowed (some mirrors), or keeps failing transiently
+	// while ExpectedSize is known, fall through to GET-on-demand.
 	total, etag, err := d.probe(ctx, opts)
 	if err != nil {
 		return err
@@ -242,16 +243,7 @@ func (d *defaultDownloader) Download(ctx context.Context, opts RangeOptions, sin
 	)
 	for attempt := 0; attempt <= opts.MaxRetries; attempt++ {
 		if attempt > 0 {
-			base := d.backoffBase
-			if base <= 0 {
-				base = productionBackoffBase
-			}
-			ceil := d.backoffCap
-			if ceil <= 0 {
-				ceil = productionBackoffCap
-			}
-			wait := backoff(attempt-1, base, ceil)
-			if err := sleep(ctx, wait); err != nil {
+			if err := sleep(ctx, d.retryWait(attempt-1)); err != nil {
 				return err
 			}
 		}
@@ -284,10 +276,56 @@ func (d *defaultDownloader) Download(ctx context.Context, opts RangeOptions, sin
 	return nil
 }
 
+// defaultHeadRetries bounds how many times a transient HEAD failure is
+// retried before probe gives up on HEAD. It is kept small: when the caller
+// already knows the size, a plain GET is the better next step (see probe).
+const defaultHeadRetries = 2
+
 // probe issues HEAD to discover size and ETag. Returning (0, "", nil) is
 // allowed: some mirrors disallow HEAD or omit Content-Length, and we let
 // the caller proceed without size validation in that case.
+//
+// Transient failures (5xx, 408/429, timeouts, connection resets) are
+// retried with backoff. If HEAD still fails and the caller supplied
+// ExpectedSize, probe reports "unknown" so Download goes straight to GET:
+// the Olares Hugging Face mirror answers HEAD with 504 for a file it has
+// not cached yet while GET on the same URL works (and fills the cache).
+// The size check in streamInto and the caller's sha256 verification still
+// guard the bytes, so dropping HEAD loses only the ETag.
 func (d *defaultDownloader) probe(ctx context.Context, opts RangeOptions) (int64, string, error) {
+	var lastErr error
+	for attempt := 0; attempt <= defaultHeadRetries; attempt++ {
+		if attempt > 0 {
+			if err := sleep(ctx, d.retryWait(attempt-1)); err != nil {
+				return 0, "", err
+			}
+		}
+		size, etag, err := d.head(ctx, opts)
+		if err == nil {
+			return size, etag, nil
+		}
+		if ctx.Err() != nil {
+			return 0, "", ctx.Err()
+		}
+		if !isTransientProbeErr(err) {
+			return 0, "", err
+		}
+		lastErr = err
+	}
+	if opts.ExpectedSize > 0 {
+		return 0, "", nil
+	}
+	var se *HTTPStatusError
+	if errors.As(lastErr, &se) {
+		return 0, "", se
+	}
+	// Transport errors without a known size: keep the long-standing
+	// "unknown size, no etag" behaviour and let GET decide.
+	return 0, "", nil
+}
+
+// head is one HEAD request.
+func (d *defaultDownloader) head(ctx context.Context, opts RangeOptions) (int64, string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, opts.URL, nil)
 	if err != nil {
 		return 0, "", fmt.Errorf("fetch: build HEAD: %w", err)
@@ -299,15 +337,12 @@ func (d *defaultDownloader) probe(ctx context.Context, opts RangeOptions) (int64
 	}
 	resp, err := d.client.Do(req)
 	if err != nil {
-		// Some servers (e.g. CDN) refuse HEAD outright; treat as "unknown
-		// size, no etag" rather than a hard fault.
-		if isRetriableError(err) {
-			return 0, "", nil
-		}
 		return 0, "", fmt.Errorf("fetch: HEAD: %w", err)
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusMethodNotAllowed || resp.StatusCode == http.StatusForbidden {
+		// Some servers (e.g. CDN) refuse HEAD outright; treat as
+		// "unknown size, no etag" rather than a hard fault.
 		return 0, "", nil
 	}
 	if resp.StatusCode != http.StatusOK {
@@ -320,6 +355,28 @@ func (d *defaultDownloader) probe(ctx context.Context, opts RangeOptions) (int64
 		}
 	}
 	return size, resp.Header.Get("ETag"), nil
+}
+
+func isTransientProbeErr(err error) bool {
+	var se *HTTPStatusError
+	if errors.As(err, &se) {
+		return isRetriableStatus(se.StatusCode)
+	}
+	return isRetriableError(err)
+}
+
+// retryWait is the backoff before retry attempt N (0-indexed) using this
+// downloader's knobs.
+func (d *defaultDownloader) retryWait(attempt int) time.Duration {
+	base := d.backoffBase
+	if base <= 0 {
+		base = productionBackoffBase
+	}
+	ceil := d.backoffCap
+	if ceil <= 0 {
+		ceil = productionBackoffCap
+	}
+	return backoff(attempt, base, ceil)
 }
 
 // attempt is one body-streaming pass. Returns nil if the file is fully on
