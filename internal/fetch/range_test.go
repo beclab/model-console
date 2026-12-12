@@ -863,3 +863,133 @@ func (s *countSink) OnFilesTotal(int)        {}
 
 // silence unused import "io"
 var _ = io.Discard
+
+// headFailServer answers HEAD with status (after failing heads times;
+// failing forever when heads < 0) and serves GET normally.
+func headFailServer(t *testing.T, status, heads int) (*rangeServer, *atomic.Int32, *httptest.Server) {
+	t.Helper()
+	srv := newRangeServer()
+	var n atomic.Int32
+	srv.onHEAD = func(w http.ResponseWriter, r *http.Request) bool {
+		if c := n.Add(1); heads < 0 || int(c) <= heads {
+			http.Error(w, "gateway timeout", status)
+			return true
+		}
+		return false
+	}
+	ts := httptest.NewServer(srv.handler())
+	t.Cleanup(ts.Close)
+	return srv, &n, ts
+}
+
+func TestDownload_HeadRetriesTransientStatus(t *testing.T) {
+	t.Parallel()
+	srv, heads, ts := headFailServer(t, http.StatusGatewayTimeout, 2)
+	dl, dest := newDownloader(t)
+	dl.backoffBase = time.Millisecond
+	var gotETag string
+	err := dl.Download(context.Background(), RangeOptions{
+		URL: ts.URL, DestPath: dest,
+		OnMeta: func(_ int64, etag string) { gotETag = etag },
+	}, nil)
+	if err != nil {
+		t.Fatalf("Download: %v", err)
+	}
+	if got := heads.Load(); got != 3 {
+		t.Fatalf("HEAD count = %d, want 3", got)
+	}
+	if gotETag != srv.etag {
+		t.Fatalf("etag = %q, want %q from the successful HEAD", gotETag, srv.etag)
+	}
+	assertFile(t, dest, srv.body)
+}
+
+func TestDownload_HeadKeepsFailingFallsBackToGetWithKnownSize(t *testing.T) {
+	t.Parallel()
+	srv, heads, ts := headFailServer(t, http.StatusGatewayTimeout, -1)
+	dl, dest := newDownloader(t)
+	dl.backoffBase = time.Millisecond
+	err := dl.Download(context.Background(), RangeOptions{
+		URL: ts.URL, DestPath: dest, ExpectedSize: int64(len(srv.body)),
+	}, nil)
+	if err != nil {
+		t.Fatalf("Download: %v", err)
+	}
+	if got := heads.Load(); got != defaultHeadRetries+1 {
+		t.Fatalf("HEAD count = %d, want %d", got, defaultHeadRetries+1)
+	}
+	assertFile(t, dest, srv.body)
+}
+
+// Resuming after the fallback still uses Range (without If-Range, since
+// HEAD gave no ETag); the caller's sha256 check covers the result.
+func TestDownload_HeadFallbackResumesPart(t *testing.T) {
+	t.Parallel()
+	srv, _, ts := headFailServer(t, http.StatusBadGateway, -1)
+	var ranged atomic.Bool
+	srv.onGET = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.Header.Get("Range") != "" {
+			ranged.Store(true)
+		}
+		return false
+	}
+	dl, dest := newDownloader(t)
+	dl.backoffBase = time.Millisecond
+	half := len(srv.body) / 2
+	if err := os.WriteFile(dest+".part", srv.body[:half], 0o644); err != nil {
+		t.Fatal(err)
+	}
+	err := dl.Download(context.Background(), RangeOptions{
+		URL: ts.URL, DestPath: dest, ExpectedSize: int64(len(srv.body)),
+	}, nil)
+	if err != nil {
+		t.Fatalf("Download: %v", err)
+	}
+	if !ranged.Load() {
+		t.Fatal("expected a ranged GET to resume the .part file")
+	}
+	assertFile(t, dest, srv.body)
+}
+
+func TestDownload_HeadKeepsFailingWithoutSizeReturnsStatus(t *testing.T) {
+	t.Parallel()
+	_, heads, ts := headFailServer(t, http.StatusGatewayTimeout, -1)
+	dl, dest := newDownloader(t)
+	dl.backoffBase = time.Millisecond
+	err := dl.Download(context.Background(), RangeOptions{URL: ts.URL, DestPath: dest}, nil)
+	var se *HTTPStatusError
+	if !errors.As(err, &se) || se.Op != "HEAD" || se.StatusCode != http.StatusGatewayTimeout {
+		t.Fatalf("err = %v, want HEAD 504", err)
+	}
+	if got := heads.Load(); got != defaultHeadRetries+1 {
+		t.Fatalf("HEAD count = %d, want %d", got, defaultHeadRetries+1)
+	}
+}
+
+func TestDownload_HeadPermanentStatusNotRetried(t *testing.T) {
+	t.Parallel()
+	_, heads, ts := headFailServer(t, http.StatusNotFound, -1)
+	dl, dest := newDownloader(t)
+	dl.backoffBase = time.Millisecond
+	err := dl.Download(context.Background(), RangeOptions{
+		URL: ts.URL, DestPath: dest, ExpectedSize: int64(len(payload)),
+	}, nil)
+	var se *HTTPStatusError
+	if !errors.As(err, &se) || se.StatusCode != http.StatusNotFound {
+		t.Fatalf("err = %v, want HEAD 404", err)
+	}
+	if got := heads.Load(); got != 1 {
+		t.Fatalf("HEAD count = %d, want 1", got)
+	}
+}
+
+func assertFile(t *testing.T, path string, want []byte) {
+	t.Helper()
+	got, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read %s: %v", path, err)
+	}
+	if string(got) != string(want) {
+		t.Fatalf("%s: got %d bytes, want %d matching bytes", path, len(got), len(want))
+	}
+}
