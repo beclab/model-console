@@ -2,15 +2,15 @@
 
 # Stage 1: build a static Linux binary with version metadata injected.
 #
-# Builder is pinned to golang:1.26.11-alpine to match the CI test/lint/vulncheck
-# floor pinned in .github/workflows/ci.yml (`go-version: "1.26.11"`). The
+# Builder is pinned to golang:1.26.12-alpine to match the CI test/lint/vulncheck
+# floor pinned in .github/workflows/ci.yml (`go-version: "1.26.12"`). The
 # downstream-consumer floor in go.mod (`go 1.23.0`) is intentionally
 # separate — see CHANGELOG entry for v1.0.3.
 #
 # Pinned by digest for reproducible builds (the tag is kept inline so
 # Dependabot's docker ecosystem can resolve + bump both in lockstep).
 # Digest is the multi-arch image index (covers amd64 + arm64).
-FROM --platform=$BUILDPLATFORM golang:1.26.11-alpine@sha256:ae52b5bc6ed045a9ed26ab03dc19327a802a9cc9aa8b27ed57f5c6b60579b0bb AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
