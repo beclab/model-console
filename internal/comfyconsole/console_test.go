@@ -24,6 +24,7 @@ type fixture struct {
 	srv     *httptest.Server
 	payload []byte
 	gets    atomic.Int32
+	heads   atomic.Int32
 	ranged  atomic.Int64 // bytes served to Range requests
 	up      atomic.Bool
 }
@@ -42,6 +43,16 @@ func newFixture(t *testing.T) *fixture {
 			if r.Header.Get("Range") != "" {
 				f.ranged.Add(cw.n)
 			}
+		case "/headfail.safetensors":
+			// Olares HF mirror on an uncached file: HEAD times out with
+			// 504 while GET serves the bytes.
+			if r.Method == http.MethodHead {
+				f.heads.Add(1)
+				http.Error(w, "gateway timeout", http.StatusGatewayTimeout)
+				return
+			}
+			f.gets.Add(1)
+			http.ServeContent(w, r, "headfail.safetensors", time.Unix(0, 0), bytes.NewReader(f.payload))
 		case "/norange.safetensors":
 			f.gets.Add(1)
 			_, _ = w.Write(f.payload)
@@ -348,5 +359,40 @@ func TestUseMirror(t *testing.T) {
 	}
 	if _, err := cfg.UseMirror("ftp://x"); err == nil {
 		t.Error("ftp endpoint accepted")
+	}
+}
+
+// A mirror that answers HEAD with 504 but GET with 200 must not leave the
+// model in error: the downloader retries HEAD, then falls back to GET
+// because the size and sha256 are pinned in the app config. RetryBackoff
+// is an hour, so the model has to finish within the first pass.
+func TestConsole_HeadGatewayTimeoutFallsBackToGet(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	dir := t.TempDir()
+	cfg := &AppConfig{Models: []Model{{
+		Name: "headfail.safetensors", Dir: "text_encoders",
+		URL: f.srv.URL + "/headfail.safetensors", SHA256: sum(f.payload), Size: int64(len(f.payload)),
+	}}}
+	c := New(Options{
+		Config: cfg, ModelsDir: dir, ComfyURL: f.srv.URL,
+		ProbeInterval: 10 * time.Millisecond, RecheckEvery: time.Hour,
+		RetryBackoff: time.Hour, RetryBackoffMx: time.Hour,
+	})
+	run(t, c)
+
+	st := waitFor(t, c, "models done", func(s Status) bool { return s.Models.State == StateDone })
+	if it := st.Models.Items[0]; it.Error != "" || it.Downloaded != int64(len(f.payload)) {
+		t.Fatalf("item = %+v", it)
+	}
+	got, err := os.ReadFile(filepath.Join(dir, "text_encoders", "headfail.safetensors"))
+	if err != nil || !bytes.Equal(got, f.payload) {
+		t.Fatalf("model file not written correctly: %v", err)
+	}
+	if h := f.heads.Load(); h < 2 {
+		t.Fatalf("HEAD tried %d times, want retries before falling back", h)
+	}
+	if g := f.gets.Load(); g != 1 {
+		t.Fatalf("GET count = %d, want 1", g)
 	}
 }

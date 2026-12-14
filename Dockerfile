@@ -10,7 +10,7 @@
 # Pinned by digest for reproducible builds (the tag is kept inline so
 # Dependabot's docker ecosystem can resolve + bump both in lockstep).
 # Digest is the multi-arch image index (covers amd64 + arm64).
-FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:e48d0fb2a2d1aa6959b08cc4424ac6ec0f166af3812b6beec13b56dfc401c674 AS builder
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine@sha256:d8fb4fff81351d1107e8cf6e1e542e556dcb78bb55e70631c65813e4a4e685dd AS builder
 
 ARG TARGETOS
 ARG TARGETARCH
