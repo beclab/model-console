@@ -3,6 +3,7 @@ package controlplane
 import (
 	"errors"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 
@@ -38,7 +39,30 @@ func (s *Server) handleModelSpec(w http.ResponseWriter, _ *http.Request) {
 		}
 		spec.Extensions = extensions
 	}
-	writeJSON(w, http.StatusOK, spec)
+	writeJSON(w, http.StatusOK, withSpeechGenerationCapability(spec, s.opts.SpeechGenerations))
+}
+
+// Speech generations are a runtime capability of the mounted proxy. Writing
+// back a model card must not persist this capability as user configuration.
+func withSpeechGenerationCapability(spec config.ModelSpec, enabled bool) config.ModelSpec {
+	creative, _ := spec.Extensions["creative"].(map[string]any)
+	if !enabled && creative["media"] != "speech" {
+		return spec
+	}
+	spec.Extensions = maps.Clone(spec.Extensions)
+	if !enabled {
+		delete(spec.Extensions, "creative")
+		return spec
+	}
+	if spec.Extensions == nil {
+		spec.Extensions = make(map[string]any)
+	}
+	spec.Extensions["creative"] = map[string]any{
+		"media":            "speech",
+		"operations":       []string{"generate"},
+		"canonical_fields": []string{"prompt", "speech.voice", "output.format"},
+	}
+	return spec
 }
 
 // handlePutModelSpec replaces the served spec wholesale. The body is the
@@ -74,7 +98,7 @@ func (s *Server) handlePutModelSpec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	applied, err := s.opts.Config.ApplySpec(spec)
+	applied, err := s.opts.Config.ApplySpec(withSpeechGenerationCapability(spec, false))
 	switch {
 	case errors.Is(err, runtimecfg.ErrInvalidSpec):
 		writeError(w, http.StatusBadRequest, "invalid_model_spec", err.Error())
@@ -105,5 +129,5 @@ func (s *Server) handlePutModelSpec(w http.ResponseWriter, r *http.Request) {
 	if len(applied.PendingAppRestart) > 0 {
 		w.Header().Set(headerPendingAppRestart, strings.Join(applied.PendingAppRestart, ","))
 	}
-	writeJSON(w, http.StatusOK, applied.Spec)
+	writeJSON(w, http.StatusOK, withSpeechGenerationCapability(applied.Spec, s.opts.SpeechGenerations))
 }

@@ -100,7 +100,8 @@ type Options struct {
 	// owns the control plane. When non-nil it is invoked once during
 	// NewServer and the controlplane's own /v1/ stub is suppressed,
 	// preventing pattern collisions on the shared ServeMux.
-	DataPlane DataPlaneRegistrar
+	DataPlane         DataPlaneRegistrar
+	SpeechGenerations bool
 
 	// OllamaNative, when non-nil, installs Ollama-compatible metadata and
 	// native inference routes on the same ServeMux.
