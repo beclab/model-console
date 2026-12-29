@@ -269,6 +269,12 @@ func Load(g Getenv) (Config, error) {
 	l.loadRuntime()
 	l.loadLog()
 	l.loadSpec()
+	if l.c.Engine.Kind == EngineComfyUI && l.c.Model.Type == ModelMusicGeneration {
+		music, err := loadACEMusic(g)
+		l.collect(err)
+		l.c.Comfy.Music = music
+		l.c.Engine.URL = music.URL
+	}
 
 	if len(l.errs) == 0 {
 		if err := l.c.validateCrossField(); err != nil {

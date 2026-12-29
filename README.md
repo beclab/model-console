@@ -118,6 +118,51 @@ the same job.
 For a weight-download console, start `llm-init comfyui`. This entrypoint
 serves download progress and model-group management.
 
+### ACE Music
+
+Start `llm-init` with `ENGINE_KIND=comfyui`, `MODEL_MODE=music_generation`,
+`MODEL_NAME=ace-music-v1-flash` and `ACEMUSIC_URL=http://127.0.0.1:23765`.
+Set `COMFY_APP_CONFIG` and `COMFY_MODELS_DIR` for the weight downloader.
+Music uses the file list without requiring Studio workflows. The daemon can
+start once `GET /api/status` reports a nonempty `models.items` and
+`models.state == "done"`. The console reports ready once the weights and
+the daemon are ready. An active generation leaves readiness unchanged.
+
+Use one console per daemon. Persist `RUN_DIR` alongside the daemon's library.
+The console keeps ownership, generation receipts and download mappings in
+`RUN_DIR/acemusic`. Restore both stores together. Songs without a recorded
+owner stay hidden. Keep the following listeners separate.
+
+* The internal API on port 8090 accepts Router requests with a trusted
+  `X-Caller-Appid`. Send `delegated_user` in the body of `POST /v1/generations`
+  and in the query for status, content and cancellation. Retrying a submission
+  with the same `Idempotency-Key` and payload returns the original ID.
+  Poll `GET /v1/generations/{id}` until terminal, including after a
+  `DELETE` that returned HTTP 202. Stream audio from
+  `GET /v1/generations/{id}/content`. The default format is MP3.
+* The browser proxy listens on `ACEMUSIC_WEB_PROXY_ADDR` (default
+  `127.0.0.1:8091`). Route browser `/api/` requests to its `/web-api/`
+  prefix. The gateway must overwrite `X-BFL-USER` with the authenticated
+  user. Rewrite a verified same-origin browser Origin to the daemon's
+  origin and reject foreign origins. Keep the daemon private.
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `ACEMUSIC_IDEMPOTENCY_TTL` | `168h` | Keep at least as long as Router retains requests |
+| `ACEMUSIC_MAX_API_QUEUED` | `8` | Waiting API jobs |
+| `ACEMUSIC_MAX_PER_USER_PENDING` | `3` | Unfinished generation jobs per user across both interfaces |
+| `ACEMUSIC_MAX_WEB_GPU_OPS` | `1` | Concurrent browser GPU operations. Score transcription always runs exclusively |
+
+If the console restarts mid-submission without a confirmed session ID, the
+job fails with `submission_unknown` to avoid automatic duplicate generation.
+Check the library before submitting with a new key. If the connection drops
+after an encode or transcription request is sent, the console pauses new GPU
+work for 30 seconds. After a restart, the remaining pause is capped at 30 seconds.
+
+If ACE confirms completion but neither events nor history provide a measured
+duration after 30 seconds of retries, the download remains available and
+the console omits audio seconds from the result.
+
 ## Development
 
 Go 1.23 or newer is required by the module. The release and security checks use

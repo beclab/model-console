@@ -123,7 +123,11 @@ func Mount(mux *http.ServeMux, opts Options) {
 	mux.Handle("POST /v1/messages/count_tokens", anthropicInstrumented)
 
 	h := opts.Adapter.OpenAIHandler(opts.Config)
-	inference := NotReadyGuard(opts.Ready, opts.Manager, budget(h))
+	code := codeNotReady
+	if mode == config.ModelMusicGeneration && opts.Config.Engine.Kind == config.EngineComfyUI {
+		code = "model_not_ready"
+	}
+	inference := notReadyGuard(opts.Ready, opts.Manager, budget(h), code)
 	guarded := ModeGuard(mode, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// TTS engines can load a disk-backed voice catalog before their
 		// synthesis backend is ready. The engine owns catalog readiness.

@@ -133,6 +133,10 @@ func (flow APIWorkflow) validate(mode config.ModelType) error {
 }
 
 func (c *Console) registerMedia(mux *http.ServeMux) {
+	if c.opts.ExternalMedia != nil {
+		c.opts.ExternalMedia.RegisterMediaRoutes(mux)
+		return
+	}
 	mux.HandleFunc("POST "+moderoutes.PathMediaGenerations, c.createGeneration)
 	mux.HandleFunc("GET "+moderoutes.PathMediaGeneration, requireMediaUser(c.getGeneration))
 	mux.HandleFunc("GET "+moderoutes.PathMediaContent, requireMediaUser(c.getGenerationContent))

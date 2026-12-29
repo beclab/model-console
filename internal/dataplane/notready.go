@@ -29,6 +29,10 @@ import (
 // /api/show; the original lowercase `notReadyGuard` was renamed to
 // avoid two parallel implementations drifting on the wire shape.
 func NotReadyGuard(ready func() bool, mgr progress.Manager, next http.Handler) http.Handler {
+	return notReadyGuard(ready, mgr, next, codeNotReady)
+}
+
+func notReadyGuard(ready func() bool, mgr progress.Manager, next http.Handler, code string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if ready() {
 			next.ServeHTTP(w, r)
@@ -38,7 +42,7 @@ func NotReadyGuard(ready func() bool, mgr progress.Manager, next http.Handler) h
 		if mgr != nil {
 			phase = mgr.Snapshot().Phase
 		}
-		writeNotReady(w, phase)
+		writeNotReady(w, phase, code)
 	})
 }
 
@@ -49,13 +53,13 @@ func NotReadyGuard(ready func() bool, mgr progress.Manager, next http.Handler) h
 const codeNotReady = "not_ready"
 
 // writeNotReady emits the unified 503 envelope.
-func writeNotReady(w http.ResponseWriter, phase progress.Phase) {
+func writeNotReady(w http.ResponseWriter, phase progress.Phase, code string) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Retry-After", "5")
 	w.WriteHeader(http.StatusServiceUnavailable)
 	_ = json.NewEncoder(w).Encode(map[string]any{
 		"error": map[string]any{
-			"code":    codeNotReady,
+			"code":    code,
 			"message": "model not ready; data plane disabled",
 			"phase":   string(phase),
 		},
