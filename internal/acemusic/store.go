@@ -74,6 +74,7 @@ type database struct {
 	Keys                                    map[string]receipt
 	Downloads                               map[string]artifact
 	Owners, Defaults, Workspaces, Playlists map[string]string
+	PendingDefaultOwner                     string `json:",omitempty"`
 	Archives                                map[string]archiveReceipt
 	PendingDeletes                          map[string]string
 	// Persist an upper bound on outstanding detached web calls across a
@@ -148,12 +149,10 @@ func (b *Backend) commitLocked(d database) error {
 }
 
 func (b *Backend) open() error {
-	if err := os.MkdirAll(filepath.Join(b.dir, promptsPath), 0700); err != nil {
-		return err
-	}
 	d := newDB()
 	data, err := os.ReadFile(filepath.Join(b.dir, "library.json"))
-	if err == nil {
+	hasIndex := err == nil
+	if hasIndex {
 		d = database{}
 		if err = json.Unmarshal(data, &d); err != nil {
 			return err
@@ -162,6 +161,16 @@ func (b *Backend) open() error {
 			return errors.New("invalid music state")
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	var marker string
+	if b.cfg.LegacyDir != "" {
+		marker, err = b.prepareLegacy(&d, hasIndex)
+		if err != nil {
+			return fmt.Errorf("prepare music library: %w", err)
+		}
+	}
+	if err := os.MkdirAll(b.dir, 0700); err != nil {
 		return err
 	}
 	for id, j := range d.Jobs {
@@ -180,7 +189,17 @@ func (b *Backend) open() error {
 	}
 	b.uncertainUntil = d.Cooldown
 	b.prune(&d, now)
-	return b.commitLocked(d)
+	if err := b.commitLocked(d); err != nil {
+		return err
+	}
+	// Never mark an interrupted initial import as shared. A restart between
+	// these writes will see the snapshot and finish marking it before serving.
+	if marker != "" {
+		if err := save(marker, true); err != nil {
+			return fmt.Errorf("mark shared music library: %w", err)
+		}
+	}
+	return os.MkdirAll(filepath.Join(b.dir, promptsPath), 0700)
 }
 
 func (b *Backend) prune(d *database, now time.Time) {

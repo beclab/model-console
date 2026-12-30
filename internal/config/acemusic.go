@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -12,6 +13,7 @@ import (
 // ACEMusicOptions is only loaded in the full music console.
 type ACEMusicOptions struct {
 	URL, WebAddr                        string
+	LegacyOwner, LegacyDir              string
 	IdempotencyTTL                      time.Duration
 	MaxQueued, MaxPerUser, MaxWebGPUOps int
 }
@@ -23,6 +25,11 @@ func loadACEMusic(g Getenv) (ACEMusicOptions, error) {
 		return opts, fmt.Errorf("ACEMUSIC_URL must be an HTTP(S) origin")
 	}
 	opts.URL = u.Scheme + "://" + u.Host
+	opts.LegacyOwner = strings.TrimSpace(g("ACEMUSIC_LEGACY_OWNER"))
+	opts.LegacyDir = strings.TrimSpace(g("ACEMUSIC_LEGACY_DIR"))
+	if !opts.validLegacySource() {
+		return opts, fmt.Errorf("ACEMUSIC_LEGACY_OWNER and an absolute ACEMUSIC_LEGACY_DIR must be set together")
+	}
 	opts.WebAddr = stringDefault(g, "ACEMUSIC_WEB_PROXY_ADDR", "127.0.0.1:8091")
 	host, port, err := net.SplitHostPort(opts.WebAddr)
 	n, e := strconv.Atoi(port)
@@ -47,4 +54,12 @@ func loadACEMusic(g Getenv) (ACEMusicOptions, error) {
 		}
 	}
 	return opts, nil
+}
+
+func (opts ACEMusicOptions) validLegacySource() bool {
+	if opts.LegacyOwner == "" {
+		return opts.LegacyDir == ""
+	}
+	dir := opts.LegacyDir
+	return filepath.IsAbs(dir) && dir != "/" && filepath.Clean(dir) == dir
 }

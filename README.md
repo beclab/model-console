@@ -152,6 +152,19 @@ owner stay hidden. Keep the following listeners separate.
 | `ACEMUSIC_MAX_API_QUEUED` | `8` | Waiting API jobs |
 | `ACEMUSIC_MAX_PER_USER_PENDING` | `3` | Unfinished generation jobs per user across both interfaces |
 | `ACEMUSIC_MAX_WEB_GPU_OPS` | `1` | Concurrent browser GPU operations. Score transcription always runs exclusively |
+| `ACEMUSIC_LEGACY_OWNER` | unset | Trusted account that owned the personal installation |
+| `ACEMUSIC_LEGACY_DIR` | unset | Absolute path to that installation's ACE `outputs/versions` directory |
+
+Keep both options set together across installs, scaling and upgrades. The
+console indexes retained personal songs, workspaces and playlists once. On
+first library or history access, ACE moves the owner's old default songs into
+their private workspace by updating metadata. Audio stays in place.
+
+Back up `RUN_DIR/acemusic` and the ACE library together, including the hidden
+`.acemusic-shared` marker. An existing index takes precedence. If only the
+marker remains, the console stops instead of assigning shared songs to one
+account. Restore the backup. A shared library predating the marker needs its
+original index to distinguish it from personal data.
 
 If the console restarts mid-submission without a confirmed session ID, the
 job fails with `submission_unknown` to avoid automatic duplicate generation.

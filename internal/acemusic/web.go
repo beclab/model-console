@@ -91,6 +91,12 @@ func (b *Backend) webHandler() http.Handler {
 
 func (b *Backend) routeWeb(w http.ResponseWriter, r *http.Request, user, path string) {
 	if r.Method == http.MethodGet {
+		if (path == "library" || path == sessionsPath) && b.snapshot().PendingDefaultOwner == user {
+			if err := b.moveLegacyDefault(r.Context(), user); err != nil {
+				webError(w, err)
+				return
+			}
+		}
 		switch path {
 		case "info":
 			b.webInfo(w, r, user)

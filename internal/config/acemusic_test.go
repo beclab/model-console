@@ -17,6 +17,8 @@ func TestMusicSettings(t *testing.T) {
 		t.Fatal(opts)
 	}
 	for key, values := range map[string][]string{
+		"ACEMUSIC_LEGACY_OWNER":         {"alice"},
+		"ACEMUSIC_LEGACY_DIR":           {"/versions"},
 		"ACEMUSIC_URL":                  {"", "file:///tmp", "http://user@localhost", "http://localhost/api", "http://localhost?query", "http://localhost#fragment"},
 		"ACEMUSIC_WEB_PROXY_ADDR":       {"0.0.0.0:8091", "127.0.0.1:0", "127.0.0.1:99999"},
 		"ACEMUSIC_IDEMPOTENCY_TTL":      {"0", "-1h", "1d"},
@@ -32,5 +34,17 @@ func TestMusicSettings(t *testing.T) {
 			}
 		}
 		env[key] = prev
+	}
+	env["ACEMUSIC_LEGACY_OWNER"] = "alice"
+	for _, path := range []string{"versions", "/", "/data/../versions"} {
+		env["ACEMUSIC_LEGACY_DIR"] = path
+		if _, err := Load(read); err == nil {
+			t.Errorf("accepted legacy directory %q", path)
+		}
+	}
+	env["ACEMUSIC_LEGACY_DIR"] = "/data/versions"
+	cfg, err = Load(read)
+	if err != nil || cfg.Comfy.Music.LegacyOwner != "alice" || cfg.Comfy.Music.LegacyDir != "/data/versions" {
+		t.Fatal(cfg.Comfy.Music, err)
 	}
 }
