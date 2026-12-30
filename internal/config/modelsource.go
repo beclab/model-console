@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -410,12 +411,31 @@ func validateHFSubdir(raw string) (string, error) {
 	return filepath.FromSlash(clean), nil
 }
 
-// parseOllamaSource decides between Library tag (KindOllama) and URL
-// overload (KindOllamaURL) by the heuristic in
-// ollama overload rules:
-//  1. body contains "://" -> URL form
-//  2. body contains both "." and "/" -> URL form
-//  3. otherwise -> Library tag.
+// Only disambiguate inputs that the legacy dot-and-slash rule treats as URLs.
+// Ollama permits dots in hosts, models and tags, but not in namespaces.
+var (
+	ollamaNamespaceModel = regexp.MustCompile(`^\w[\w-]*/\w[\w.-]*(:\w[\w.-]*)?$`)
+	ollamaRegistryHost   = regexp.MustCompile(`^\w[\w.-]*(:[0-9]+)?$`)
+)
+
+func isOllamaRef(body string) bool {
+	first, rest, _ := strings.Cut(body, "/")
+	if strings.Contains(rest, "/") {
+		// A dotted host with an untagged path is ambiguous. Keep the legacy URL.
+		if !ollamaRegistryHost.MatchString(first) || (strings.Contains(first, ".") && !strings.Contains(rest, ":")) {
+			return false
+		}
+		body = rest
+	}
+	// Preserve direct GGUF downloads. A registry model ending in .gguf
+	// can be selected explicitly with a tag such as :latest.
+	_, leaf, _ := strings.Cut(body, "/")
+	if !strings.Contains(leaf, ":") && strings.HasSuffix(strings.ToLower(leaf), ".gguf") {
+		return false
+	}
+	return ollamaNamespaceModel.MatchString(body)
+}
+
 func parseOllamaSource(ms *ModelSource, body string, flags []string) error {
 	if len(flags) > 0 {
 		return fmt.Errorf("MODEL_SOURCE: ollama:// does not accept inline flags; got %v", flags)
@@ -423,7 +443,7 @@ func parseOllamaSource(ms *ModelSource, body string, flags []string) error {
 	if strings.Contains(body, "://") {
 		return setOllamaURL(ms, body)
 	}
-	if strings.Contains(body, ".") && strings.Contains(body, "/") {
+	if strings.Contains(body, ".") && strings.Contains(body, "/") && !isOllamaRef(body) {
 		return setOllamaURL(ms, "https://"+body)
 	}
 	ms.Kind = KindOllama

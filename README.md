@@ -14,6 +14,14 @@ Ollama Library tags, and direct HTTPS resources. Downloads support resuming,
 integrity verification, shared caches, progress reporting, and explicit retry
 or re-download operations.
 
+For Ollama, set `MODEL_SOURCE` to a model reference such as
+`ollama://team/qwen3.5:1.5b`. Include the tag for a dotted registry host,
+as in `ollama://registry.example.com:5000/team/model:1.5b`.
+Untagged paths ending in `.gguf` such as `ollama://mirror/model.gguf`
+remain HTTPS downloads. Append `:latest` to pull a model with that suffix.
+Use an explicit scheme (e.g. `ollama://https://mirror/model.bin`) to force
+a direct download when a path also looks like a model reference.
+
 ### 2. Standardized APIs
 
 Applications use one port instead of addressing an engine directly. Model

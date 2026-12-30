@@ -118,6 +118,14 @@ func TestClient_TagsAndModelExists(t *testing.T) {
 			t.Errorf("exact: ok=%v err=%v", ok, err)
 		}
 	})
+	t.Run("default namespace and explicit tag", func(t *testing.T) {
+		for name, want := range map[string]bool{"library/qwen2.5:7b": true, "library/qwen2.5:3b": false, "team/qwen2.5:7b": false} {
+			ok, err := c.ModelExists(context.Background(), name)
+			if err != nil || ok != want {
+				t.Errorf("%s: ok=%v err=%v", name, ok, err)
+			}
+		}
+	})
 	t.Run("prefix tag→base", func(t *testing.T) {
 		// looking for "qwen2.5" should match "qwen2.5:7b"
 		ok, err := c.ModelExists(context.Background(), "qwen2.5")

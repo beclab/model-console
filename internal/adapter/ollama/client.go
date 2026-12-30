@@ -257,39 +257,39 @@ func (c *Client) Show(ctx context.Context, body []byte) (*http.Response, error) 
 	return c.do(c.HTTP, req)
 }
 
-// ModelExists reports whether modelName matches any /api/tags entry. The
-// match logic mirrors olares-ollama/internal/ollama/client.go::ModelExists:
-//
-//   - exact match wins;
-//   - "name:tag" → also accept any "name" or "name:..." in the list;
-//   - "name"     → also accept "name:tag" suffix.
-//
-// This handles both `pull qwen2.5:7b` (which lists "qwen2.5:7b") and
-// `MODEL_NAME=qwen2.5` lookups.
+// ModelExists uses the same model identity as readiness when recovering
+// from a pull stream that ended without a success frame.
 func (c *Client) ModelExists(ctx context.Context, modelName string) (bool, error) {
 	t, err := c.Tags(ctx)
 	if err != nil {
 		return false, err
 	}
 	for _, m := range t.Models {
-		if m.Name == modelName {
-			return true, nil
-		}
-	}
-	if strings.Contains(modelName, ":") {
-		base := strings.SplitN(modelName, ":", 2)[0]
-		for _, m := range t.Models {
-			if m.Name == base || strings.HasPrefix(m.Name, base+":") {
-				return true, nil
-			}
-		}
-	}
-	for _, m := range t.Models {
-		if strings.HasPrefix(m.Name, modelName+":") {
+		if MatchesModelName(m.Name, modelName) {
 			return true, nil
 		}
 	}
 	return false, nil
+}
+
+// canonicalModelName mirrors Ollama's short display form for /api/tags
+// and /api/ps. Preserve private hosts and non-default namespaces.
+func canonicalModelName(name string) string {
+	first, rest, ok := strings.Cut(name, "/")
+	if !ok {
+		return name
+	}
+	if strings.Contains(rest, "/") {
+		if !strings.EqualFold(first, "registry.ollama.ai") {
+			return name
+		}
+		name = rest
+		first, rest, _ = strings.Cut(name, "/")
+	}
+	if strings.EqualFold(first, "library") {
+		return rest
+	}
+	return name
 }
 
 // PullRequest is the /api/pull body.
