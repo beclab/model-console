@@ -40,6 +40,28 @@ func TestOllamaName_PullHappyPath(t *testing.T) {
 	}
 }
 
+func TestOllamaName_NamespacedSourceReady(t *testing.T) {
+	const ref = "brutal-ai/qwen3.8-27b-abliterated:q5km"
+	daemon := mockollama.New(mockollama.Config{})
+	t.Cleanup(daemon.Close)
+	cfg := baseConfig(t, config.EngineOllama, daemon.URL)
+	sources, err := config.LoadModelSources(func(k string) string {
+		if k == "MODEL_SOURCE" {
+			return "ollama://" + ref
+		}
+		return ""
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Sources = sources
+	r := startManager(t, lifecycle.Options{Config: cfg, Adapter: ollama.NewAdapter(cfg), Downloader: fetch.New(nil)})
+	r.waitUntil(10*time.Second, func(_ progress.State) bool { return r.mgr.Ready() })
+	if daemon.PullCount() == 0 || daemon.CreateCount() != 0 || cfg.PrimaryOllamaTag() != ref {
+		t.Fatalf("pulls=%d creates=%d tag=%q", daemon.PullCount(), daemon.CreateCount(), cfg.PrimaryOllamaTag())
+	}
+}
+
 func TestOllamaName_UnknownTag_404(t *testing.T) {
 	r, _ := ollamaNameRig(t, "does-not-exist:7b", mockollama.Config{PullStatus: 404})
 	st := r.waitUntil(10*time.Second, func(s progress.State) bool {

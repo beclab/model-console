@@ -99,6 +99,31 @@ func TestAdapter_ReadyTags(t *testing.T) {
 	}
 }
 
+func TestReadyLibraryShortName(t *testing.T) {
+	t.Parallel()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/tags" {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = io.WriteString(w, `{"models":[{"name":"qwen3.5:latest"}]}`)
+	}))
+	defer srv.Close()
+	for name, want := range map[string]bool{
+		"library/qwen3.5": true,
+		"registry.ollama.ai/library/qwen3.5:latest": true,
+		"team/qwen3.5":                    false,
+		"private.example/library/qwen3.5": false,
+		"library/qwen3.5:7b":              false,
+	} {
+		a := NewAdapter(config.Config{Engine: config.Engine{URL: srv.URL}, Model: config.Model{Name: name}})
+		rs, err := a.Ready(context.Background())
+		if err != nil || !rs.Alive || rs.ModelExists != want {
+			t.Errorf("%s: ready=%+v err=%v", name, rs, err)
+		}
+	}
+}
+
 func TestAdapter_ReadyTagsError(t *testing.T) {
 	t.Parallel()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {

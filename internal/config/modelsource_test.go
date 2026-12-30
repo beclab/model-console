@@ -152,6 +152,17 @@ func TestParseOneSource_OllamaHeuristic(t *testing.T) {
 		{"ollama://brutal-ai/qwen3.8-27b-abliterated:q5km", KindOllama, "brutal-ai/qwen3.8-27b-abliterated:q5km", ""},
 		{"ollama://team/model:1.5b", KindOllama, "team/model:1.5b", ""},
 		{"ollama://library/qwen3.5", KindOllama, "library/qwen3.5", ""},
+		{"ollama://hf.co/owner/repo:Q4_K_M", KindOllama, "hf.co/owner/repo:Q4_K_M", ""},
+		{"ollama://registry.example.com:5000/team/model:1.5b", KindOllama, "registry.example.com:5000/team/model:1.5b", ""},
+		{"ollama://team/model.gguf:latest", KindOllama, "team/model.gguf:latest", ""},
+		{"ollama://localhost:8080/model.gguf", KindOllamaURL, "", "https://localhost:8080/model.gguf"},
+		{"ollama://mirror:8080/a/b/model.gguf", KindOllamaURL, "", "https://mirror:8080/a/b/model.gguf"},
+		{"ollama://[::1]:8080/model.gguf", KindOllamaURL, "", "https://[::1]:8080/model.gguf"},
+		{"ollama://192.168.1.10:8080/model.gguf", KindOllamaURL, "", "https://192.168.1.10:8080/model.gguf"},
+		{"ollama://mirror/model.GGUF", KindOllamaURL, "", "https://mirror/model.GGUF"},
+		{"ollama://mirror/a/b/model.bin", KindOllamaURL, "", "https://mirror/a/b/model.bin"},
+		{"ollama://mirror/model.bin?download=1", KindOllamaURL, "", "https://mirror/model.bin?download=1"},
+		{"ollama://mirror.example.org/team/model.bin", KindOllamaURL, "", "https://mirror.example.org/team/model.bin"},
 		// Explicit URLs also work with single-label hosts.
 		{"ollama://https://mirror/model.gguf", KindOllamaURL, "", "https://mirror/model.gguf"},
 		{"ollama://https://huggingface.co/owner/repo/resolve/main/q4.gguf", KindOllamaURL, "",
@@ -179,6 +190,19 @@ func TestParseOneSource_OllamaHeuristic(t *testing.T) {
 				t.Errorf("url = %q, want %q", ms.URL, tc.wantURL)
 			}
 		})
+	}
+}
+
+func TestOllamaImplicitURLChecksum(t *testing.T) {
+	t.Parallel()
+	digest := strings.Repeat("a", 64)
+	raw := "ollama://mirror/model.gguf#sha256=" + digest
+	ms, err := ParseOneSource(1, raw, "", "")
+	if err != nil || ms.Kind != KindOllamaURL || ms.URLSha256 != digest {
+		t.Fatalf("source=%+v err=%v", ms, err)
+	}
+	if _, err := ParseOneSource(1, "ollama://mirror/model.gguf#sha256=bad", "", ""); err == nil {
+		t.Fatal("accepted invalid checksum")
 	}
 }
 

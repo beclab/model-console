@@ -330,6 +330,7 @@ func matchesModelName(have, want string) bool {
 // internal/ollamanative can reuse the same matching rules that
 // /api/tags and /api/ps already use inside the adapter.
 func MatchesModelName(have, want string) bool {
+	have, want = canonicalModelName(have), canonicalModelName(want)
 	if have == want {
 		return true
 	}
