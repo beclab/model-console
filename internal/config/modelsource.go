@@ -410,12 +410,8 @@ func validateHFSubdir(raw string) (string, error) {
 	return filepath.FromSlash(clean), nil
 }
 
-// parseOllamaSource decides between Library tag (KindOllama) and URL
-// overload (KindOllamaURL) by the heuristic in
-// ollama overload rules:
-//  1. body contains "://" -> URL form
-//  2. body contains both "." and "/" -> URL form
-//  3. otherwise -> Library tag.
+// parseOllamaSource accepts explicit URLs and scheme-less URLs with a dotted host.
+// A dot after the first slash can be part of a model name or tag.
 func parseOllamaSource(ms *ModelSource, body string, flags []string) error {
 	if len(flags) > 0 {
 		return fmt.Errorf("MODEL_SOURCE: ollama:// does not accept inline flags; got %v", flags)
@@ -423,7 +419,7 @@ func parseOllamaSource(ms *ModelSource, body string, flags []string) error {
 	if strings.Contains(body, "://") {
 		return setOllamaURL(ms, body)
 	}
-	if strings.Contains(body, ".") && strings.Contains(body, "/") {
+	if host, _, ok := strings.Cut(body, "/"); ok && strings.Contains(host, ".") {
 		return setOllamaURL(ms, "https://"+body)
 	}
 	ms.Kind = KindOllama

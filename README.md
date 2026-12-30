@@ -14,6 +14,11 @@ Ollama Library tags, and direct HTTPS resources. Downloads support resuming,
 integrity verification, shared caches, progress reporting, and explicit retry
 or re-download operations.
 
+For Ollama, set `MODEL_SOURCE` to a registry reference such as
+`ollama://team/qwen3.5:1.5b`. A dotted first segment followed by a slash
+(e.g. `ollama://mirror.example.org/model.gguf`) selects an HTTPS download.
+For a single-label host, include the scheme, as in `ollama://https://mirror/model.gguf`.
+
 ### 2. Standardized APIs
 
 Applications use one port instead of addressing an engine directly. Model

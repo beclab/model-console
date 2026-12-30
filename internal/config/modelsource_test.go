@@ -145,18 +145,20 @@ func TestParseOneSource_OllamaHeuristic(t *testing.T) {
 		wantTag  string
 		wantURL  string
 	}{
-		// Library tag: no dot+slash, no scheme.
+		// Dots in model names and tags belong to the registry reference.
 		{"ollama://qwen3:0.6b", KindOllama, "qwen3:0.6b", ""},
 		{"ollama://llama3", KindOllama, "llama3", ""},
-		// "library/llama3" has '/' but no '.', so heuristic falls
-		// through to Library tag form; see model-source.html#ollama-overload.
 		{"ollama://library/llama3", KindOllama, "library/llama3", ""},
-		// Explicit URL via scheme.
+		{"ollama://brutal-ai/qwen3.8-27b-abliterated:q5km", KindOllama, "brutal-ai/qwen3.8-27b-abliterated:q5km", ""},
+		{"ollama://team/model:1.5b", KindOllama, "team/model:1.5b", ""},
+		{"ollama://library/qwen3.5", KindOllama, "library/qwen3.5", ""},
+		// Explicit URLs also work with single-label hosts.
+		{"ollama://https://mirror/model.gguf", KindOllamaURL, "", "https://mirror/model.gguf"},
 		{"ollama://https://huggingface.co/owner/repo/resolve/main/q4.gguf", KindOllamaURL, "",
 			"https://huggingface.co/owner/repo/resolve/main/q4.gguf"},
 		{"ollama://http://example.com/x.gguf", KindOllamaURL, "",
 			"http://example.com/x.gguf"},
-		// Heuristic: dot+slash without scheme -> URL form (auto-prepended https://).
+		// A dotted host without a scheme defaults to HTTPS.
 		{"ollama://hf-mirror.com/Qwen/repo/q4.gguf", KindOllamaURL, "",
 			"https://hf-mirror.com/Qwen/repo/q4.gguf"},
 	}
