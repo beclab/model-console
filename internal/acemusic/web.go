@@ -31,8 +31,12 @@ func webError(w http.ResponseWriter, err error) {
 	if status == 429 {
 		w.Header().Set("Retry-After", "5")
 		msg = "Music queue is full. Please try again shortly."
+		if errors.Is(err, errRetakeBusy) {
+			// Use ACE's localized message. The caller cannot pause another user's song.
+			msg = "Wait until the song has finished"
+		}
 	}
-	writeJSON(w, int(status), object{"error": msg})
+	writeJSON(w, int(status), object{errorField: msg})
 }
 
 func webResult(w http.ResponseWriter, result any, err error) {

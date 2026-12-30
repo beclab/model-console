@@ -12,6 +12,7 @@ import (
 	"net"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -34,6 +35,7 @@ const (
 	interrupted       = "generation_interrupted"
 	aceComplete       = "complete"
 	statusField       = "status"
+	errorField        = "error"
 	secondsField      = "seconds"
 	audioEvent        = "audio"
 	eventsPath        = "events"
@@ -194,6 +196,8 @@ func (b *Backend) info(ctx context.Context) (engineInfo, error) {
 
 type upstreamError int
 
+var errRetakeBusy = fmt.Errorf("retake busy: %w", upstreamError(http.StatusTooManyRequests))
+
 func (e upstreamError) Error() string { return fmt.Sprintf("ACE HTTP %d", e) }
 
 func (b *Backend) call(ctx context.Context, path string, body, out any) error {
@@ -223,6 +227,14 @@ func (b *Backend) exchange(ctx context.Context, c *http.Client, path string, bod
 		return err
 	}
 	defer resp.Body.Close()
+	// ACE also uses 400 for invalid edits. Only its explicit running-song
+	// conflict is retryable, even if the engine was idle at admission.
+	if resp.StatusCode == http.StatusBadRequest && strings.HasSuffix(path, "/"+retakeAction) {
+		var reply struct{ Error string }
+		if json.NewDecoder(io.LimitReader(resp.Body, 4096)).Decode(&reply) == nil && reply.Error == "Pause the running version first" {
+			return errRetakeBusy
+		}
+	}
 	return readResponse(resp, out)
 }
 

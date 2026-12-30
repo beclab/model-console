@@ -89,7 +89,8 @@ func (in request) validate() string {
 }
 
 func (in request) payload(workspace string) object {
-	body := object{"caption": in.Prompt, lyricsField: in.Music.Lyrics, workspaceField: workspace, batchField: 1, "concurrency": 1, "streaming": false}
+	// ACE publishes preview PCM to the owner's library while the API job runs.
+	body := object{"caption": in.Prompt, lyricsField: in.Music.Lyrics, workspaceField: workspace, batchField: 1, "concurrency": 1, "streaming": true}
 	if in.Seed != nil {
 		body["seed"] = *in.Seed
 	}
@@ -100,7 +101,7 @@ func (in request) payload(workspace string) object {
 }
 
 func apiError(w http.ResponseWriter, status int, code, msg string) {
-	writeJSON(w, status, object{"error": object{"code": code, "message": msg}})
+	writeJSON(w, status, object{errorField: object{"code": code, "message": msg}})
 }
 
 func reply(w http.ResponseWriter, status int, j job) {
@@ -122,7 +123,7 @@ func reply(w http.ResponseWriter, status int, j job) {
 		if j.Code == submissionUnknown {
 			message = "Submission outcome unknown. Check the library before retrying with a new key."
 		}
-		result["error"] = object{"code": j.Code, "message": message}
+		result[errorField] = object{"code": j.Code, "message": message}
 	}
 	writeJSON(w, status, result)
 }

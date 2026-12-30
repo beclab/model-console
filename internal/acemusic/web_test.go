@@ -32,6 +32,31 @@ func seedLibrary(b *Backend) {
 	}
 }
 
+func TestRetakeBusy(t *testing.T) {
+	b := fixture(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/info":
+			ready(w) // Another song can start after admission.
+		case "/api/sessions/s_alice/retake":
+			if decode(r)["seconds"] == -1.0 {
+				writeJSON(w, 400, object{errorField: "invalid cut"})
+				return
+			}
+			writeJSON(w, 400, object{errorField: "Pause the running version first"})
+		default:
+			t.Errorf("unexpected request: %s", r.URL)
+		}
+	})
+	seedLibrary(b)
+	const path = "sessions/s_alice/retake"
+	web(t, b, "bob", path, "{}", 404)
+	w := perform(b.webHandler(), "POST", "/web-api/"+path, "{}", "", "alice")
+	if got := check(t, w, 429); got[errorField] != "Wait until the song has finished" || w.Header().Get("Retry-After") != "5" {
+		t.Fatal(got, w.Header())
+	}
+	web(t, b, "alice", path, `{"seconds":-1}`, 400)
+}
+
 func TestWebWorkspaceHistoryAndIsolation(t *testing.T) {
 	var moved atomic.Bool
 	b := fixture(t, func(w http.ResponseWriter, r *http.Request) {

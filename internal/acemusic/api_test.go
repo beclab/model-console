@@ -185,7 +185,7 @@ func TestCompletionEventsDeletionAndRestart(t *testing.T) {
 		case "/api/sessions":
 			submits.Add(1)
 			body := decode(r)
-			if body["workspace"] != "mine" || body["lyrics"] != "  [Verse]\nRiver\n " || body["batch"] != 1.0 || body["seed"] != 0.0 || body["concurrency"] != 1.0 || body["streaming"] != false {
+			if body["workspace"] != "mine" || body["lyrics"] != "  [Verse]\nRiver\n " || body["batch"] != 1.0 || body["seed"] != 0.0 || body["concurrency"] != 1.0 || body["streaming"] != true {
 				t.Errorf("wrong submission: %v", body)
 			}
 			writeJSON(w, 200, object{"id": "s", "batch": []string{"s"}})
@@ -208,6 +208,11 @@ func TestCompletionEventsDeletionAndRestart(t *testing.T) {
 				events = append(events, event)
 			}
 			writeJSON(w, 200, object{"events": events})
+		case "/api/sessions/s/pcm":
+			if r.URL.RawQuery != "start=0&end=1&mix=preview" {
+				t.Errorf("wrong preview range: %s", r.URL)
+			}
+			_, _ = io.WriteString(w, "preview")
 		case "/api/sessions/s/wav":
 			if r.Header.Get("X-Caller-Appid") != "" || r.URL.RawQuery != "" {
 				t.Error("forwarded caller data")
@@ -224,6 +229,11 @@ func TestCompletionEventsDeletionAndRestart(t *testing.T) {
 	path := generations + "/" + j.ID
 	h := api(b)
 	check(t, perform(h, "GET", path+"?delegated_user=bob", "", "", ""), 404)
+	const preview = "/web-api/sessions/s/pcm?start=0&end=1&mix=preview"
+	check(t, perform(b.webHandler(), "GET", preview, "", "", "bob"), 404)
+	if p := perform(b.webHandler(), "GET", preview, "", "", "alice"); p.Code != 200 || p.Body.String() != "preview" {
+		t.Fatalf("owner preview: %d %s", p.Code, p.Body)
+	}
 	check(t, perform(b.webHandler(), "POST", "/web-api/sessions/s/retake", "{}", "", "alice"), 409)
 	// Cancellation loses a race against completion.
 	result := check(t, perform(h, "DELETE", path+"?delegated_user=alice", "", "", ""), 200)
