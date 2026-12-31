@@ -93,7 +93,7 @@ func TestValidateLyricsAndDuration(t *testing.T) {
 		{"p", "\u200f[Verse]\u200f\r\n [*]", "false", false}, {"p", "\ufeff[Verse]\r\n雨", "false", true},
 		{"p", "[Verse]\u3000[Chorus]", "false", false}, {"p", "[Verse]\u00a0[*]", "false", false},
 		{"p", "[Verse]\u3000雨", "false", true},
-		{"p", "lyrics", "true", false}, {"p", "", "false", false}, {"p", "", "null", true},
+		{"p", "lyrics", "true", false}, {"p", "", "false", true}, {"p", "  ", "false", false}, {"p", "", "null", true},
 	} {
 		in := request{Prompt: tc.prompt}
 		in.Output.Format = "wav"

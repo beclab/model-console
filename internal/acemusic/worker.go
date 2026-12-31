@@ -76,11 +76,19 @@ func (b *Backend) dispatch(ctx context.Context, j job) {
 	}
 	d := b.state.clone()
 	j.Phase = dispatching
+	var writerCtx context.Context
+	if j.Input.Music.Instrumental != nil && !*j.Input.Music.Instrumental && j.Song == nil {
+		j.Phase = writing
+		writerCtx, b.cancelWriter = context.WithTimeout(ctx, writerTimeout)
+	}
 	d.Jobs[j.ID] = j
 	err = b.commitLocked(d)
 	if err == nil {
 		b.lastWeb = false
 		b.lastStop = time.Time{}
+	} else if writerCtx != nil {
+		b.cancelWriter()
+		b.cancelWriter = nil
 	}
 	b.mu.Unlock()
 	if err != nil {
@@ -88,6 +96,10 @@ func (b *Backend) dispatch(ctx context.Context, j job) {
 		return
 	}
 
+	if writerCtx != nil {
+		b.prepareSong(ctx, writerCtx, j)
+		return
+	}
 	sid, code := b.submit(ctx, j)
 	// If disk space runs out after acceptance, retry the receipt, never the POST.
 	for {
@@ -133,7 +145,11 @@ func (b *Backend) submit(ctx context.Context, j job) (string, string) {
 		return "", "workspace_unavailable"
 	}
 	var result struct{ ID string }
-	err = b.call(ctx, sessionsPath, j.Input.payload(ws), &result)
+	input := *j.Input
+	if j.Song != nil {
+		input.Prompt, input.Music.Lyrics = j.Song.Caption, j.Song.Lyrics
+	}
+	err = b.call(ctx, sessionsPath, input.payload(ws), &result)
 	var status upstreamError
 	if errors.As(err, &status) && status >= 400 && status < 500 {
 		return "", "generation_rejected"

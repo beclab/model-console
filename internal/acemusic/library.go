@@ -232,6 +232,7 @@ func (b *Backend) finishDelete(sid string, deleted bool) error {
 		for id, j := range d.Jobs {
 			if j.Session == sid {
 				j.Deleted = true
+				j.Song = nil
 				d.Jobs[id] = j
 			}
 		}

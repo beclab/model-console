@@ -75,6 +75,7 @@ type Backend struct {
 	state                 database
 	checking              map[string]bool
 	suspect               map[string]observation
+	cancelWriter          context.CancelFunc // sole active writing job, guarded by mu
 	webSubmit             string
 	webEpoch              uint64
 	lastWeb               bool

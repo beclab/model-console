@@ -16,6 +16,8 @@ type phase string
 
 const (
 	queued      phase = "queued"
+	writing     phase = "writing"
+	prepared    phase = "prepared"
 	dispatching phase = "dispatching"
 	running     phase = "running"
 	stopping    phase = "stopping"
@@ -24,10 +26,20 @@ const (
 	failed      phase = "failed"
 )
 
+// Before audio submission, persist a phase that older versions can safely
+// interrupt on rollback. The saved song distinguishes a resumable draft.
+func (p phase) MarshalText() ([]byte, error) {
+	if p == writing || p == prepared {
+		p = queued
+	}
+	return []byte(p), nil
+}
+
 type job struct {
 	ID, User, Session, Format string
 	Phase                     phase
-	Input                     *request `json:",omitempty"`
+	Song                      *songText `json:",omitempty"`
+	Input                     *request  `json:",omitempty"`
 	Created                   time.Time
 	Settled                   *time.Time `json:",omitempty"`
 	Seconds                   float64    `json:",omitempty"`
@@ -38,6 +50,9 @@ type job struct {
 func (j job) terminal() bool { return j.Settled != nil }
 
 func (j *job) finish(p phase, code string) {
+	if p != completed {
+		j.Song = nil
+	}
 	now := time.Now().UTC()
 	j.Phase, j.Code, j.Settled, j.Input = p, code, &now, nil
 }
@@ -174,9 +189,20 @@ func (b *Backend) open() error {
 		return err
 	}
 	for id, j := range d.Jobs {
+		if j.Deleted {
+			// Scrub text retained by earlier snapshots after library deletion.
+			j.Song = nil
+		}
 		switch j.Phase {
-		case queued:
-			j.finish(failed, interrupted)
+		case queued, writing, prepared:
+			switch {
+			case j.Cancel:
+				j.finish(canceled, "")
+			case j.Song != nil && j.Input != nil:
+				j.Phase = prepared
+			default:
+				j.finish(failed, interrupted)
+			}
 		case dispatching:
 			j.finish(failed, submissionUnknown)
 		}
@@ -245,7 +271,7 @@ func (d database) queue() (job, job, int) {
 		if j.terminal() {
 			continue
 		}
-		if j.Phase != queued {
+		if j.Phase != queued && j.Phase != prepared {
 			active = j
 			continue
 		}

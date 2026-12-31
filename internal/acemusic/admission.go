@@ -36,7 +36,7 @@ func (b *Backend) reserveWeb(ctx context.Context, user, action string) error {
 	}
 	_, active, n := b.state.queue()
 	heavy := action == scoreAction || action == encodeAction
-	if b.scoring || active.Phase == dispatching || time.Now().Before(b.uncertainUntil) {
+	if b.scoring || active.Phase == writing || active.Phase == dispatching || time.Now().Before(b.uncertainUntil) {
 		return errFull
 	}
 	if n > 0 && !time.Now().Before(b.yieldUntil) && (len(info.Queued) > 0 || b.activeOps > 0 || b.lastWeb) {

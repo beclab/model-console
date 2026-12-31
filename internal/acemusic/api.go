@@ -74,7 +74,7 @@ func (in request) validate() string {
 		if *flag && lyrics != "" {
 			return "Instrumental music cannot include lyrics"
 		}
-		if !*flag && !vocal {
+		if !*flag && in.Music.Lyrics != "" && !vocal {
 			return "Vocal music requires lyrics"
 		}
 	}
@@ -111,6 +111,10 @@ func reply(w http.ResponseWriter, status int, j job) {
 	}
 	result := object{"id": j.ID, statusField: phase}
 	if j.Phase == completed {
+		if j.Song != nil {
+			result["effective_prompt"] = j.Song.Caption
+			result["effective_lyrics"] = j.Song.Lyrics
+		}
 		output := object{"id": j.ID, "content_type": formats[j.Format]}
 		if j.Seconds > 0 {
 			output["duration_seconds"] = j.Seconds
@@ -120,7 +124,16 @@ func reply(w http.ResponseWriter, status int, j job) {
 	}
 	if j.Code != "" {
 		message := "Music generation failed"
-		if j.Code == submissionUnknown {
+		switch j.Code {
+		case "music_writer_unavailable":
+			message = "ACE Music's built-in 9B writer is unavailable"
+		case "music_writer_timeout":
+			message = "ACE Music timed out preparing the song"
+		case "music_writer_invalid":
+			message = "ACE Music returned an invalid description or lyrics"
+		case "music_writer_failed":
+			message = "ACE Music could not prepare the song"
+		case submissionUnknown:
 			message = "Submission outcome unknown. Check the library before retrying with a new key."
 		}
 		result[errorField] = object{"code": j.Code, "message": message}
@@ -297,7 +310,7 @@ func (b *Backend) cancelJob(w http.ResponseWriter, r *http.Request, id string) {
 	if !j.terminal() && !j.Cancel {
 		j.Cancel = true
 		switch j.Phase {
-		case queued:
+		case queued, prepared:
 			j.finish(canceled, "")
 		case running:
 			j.Phase = stopping
@@ -307,6 +320,9 @@ func (b *Backend) cancelJob(w http.ResponseWriter, r *http.Request, id string) {
 			b.mu.Unlock()
 			apiError(w, 503, "storage_error", "Cannot persist cancellation")
 			return
+		}
+		if j.Phase == writing && b.cancelWriter != nil {
+			b.cancelWriter()
 		}
 	}
 	b.mu.Unlock()
