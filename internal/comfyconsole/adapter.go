@@ -3,12 +3,14 @@ package comfyconsole
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"path"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/llm-init/llm-init/internal/acemusic"
 	"github.com/llm-init/llm-init/internal/adapter"
 	"github.com/llm-init/llm-init/internal/config"
 	"github.com/llm-init/llm-init/internal/moderoutes"
@@ -17,15 +19,22 @@ import (
 
 // NewAdapter loads a ComfyUI app and its published Studio workflows.
 func NewAdapter(cfg config.Config) (*Console, error) {
-	return newConfiguredConsole(cfg.Comfy, cfg.HFEndpoint, cfg.HFToken, cfg.Model.Name, cfg.Model.Type)
+	var external ExternalMediaBackend
+	if cfg.Model.Type == config.ModelMusicGeneration {
+		if !modelNamePattern.MatchString(cfg.Model.Name) {
+			return nil, fmt.Errorf("invalid music MODEL_NAME")
+		}
+		external = acemusic.New(cfg.Comfy.Music, cfg.Model.Name, cfg.Runtime.RunDir)
+	}
+	return newConfiguredConsole(cfg.Comfy, cfg.HFEndpoint, cfg.HFToken, cfg.Model.Name, cfg.Model.Type, external)
 }
 
 // NewDownloader is the engine-free comfyui subcommand.
 func NewDownloader(opts config.ComfyOptions, mirror, token string) (*Console, error) {
-	return newConfiguredConsole(opts, mirror, token, "", "")
+	return newConfiguredConsole(opts, mirror, token, "", "", nil)
 }
 
-func newConfiguredConsole(opts config.ComfyOptions, mirror, token, name string, mode config.ModelType) (*Console, error) {
+func newConfiguredConsole(opts config.ComfyOptions, mirror, token, name string, mode config.ModelType, external ExternalMediaBackend) (*Console, error) {
 	app, err := LoadConfig(opts.AppConfigPath)
 	if err != nil {
 		return nil, err
@@ -42,14 +51,14 @@ func newConfiguredConsole(opts config.ComfyOptions, mirror, token, name string, 
 		headers = http.Header{"Authorization": {"Bearer " + token}}
 	}
 	var media *MediaConfig
-	if mode != "" {
+	if mode != "" && external == nil {
 		media, err = NewMediaConfig(app, name, mode)
 		if err != nil {
 			return nil, err
 		}
 	}
 	return New(Options{
-		Config: app, Media: media, ModelsDir: opts.ModelsDir, ComfyURL: opts.URL,
+		Config: app, Media: media, ExternalMedia: external, ModelsDir: opts.ModelsDir, ComfyURL: opts.URL,
 		Headers: headers, Connections: opts.Connections, Selected: selected, SelectionFile: opts.SelectionFile,
 	}), nil
 }
@@ -103,6 +112,9 @@ func (c *Console) EngineNativeStats(context.Context) (adapter.NativeStats, error
 
 // EngineSpec reports the operations implemented by the app's workflows.
 func (c *Console) EngineSpec() json.RawMessage {
+	if c.opts.ExternalMedia != nil {
+		return c.opts.ExternalMedia.EngineSpec()
+	}
 	media := c.opts.Media
 	fields := []string{"prompt", "seed", "output.aspect_ratio", "output.resolution"}
 	if media.mode == config.ModelVideoGeneration {

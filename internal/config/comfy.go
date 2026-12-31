@@ -10,6 +10,7 @@ const ComfyDefaultPort = 8090
 
 // ComfyOptions configures the app's grouped weights and sibling Studio.
 type ComfyOptions struct {
+	Music         ACEMusicOptions
 	AppConfigPath string
 	ModelsDir     string
 	URL           string

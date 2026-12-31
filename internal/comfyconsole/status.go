@@ -143,7 +143,7 @@ var staticFS embed.FS
 // mount it under any prefix (the design uses /console/).
 func (c *Console) Handler() http.Handler {
 	m := http.NewServeMux()
-	if c.opts.Media != nil {
+	if c.opts.Media != nil || c.opts.ExternalMedia != nil {
 		c.registerMedia(m)
 	}
 	c.MountManagement(m)

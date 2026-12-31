@@ -40,16 +40,26 @@ const (
 const markerDir = ".llm-init-verified"
 const studioRequestTimeout = 30 * time.Second
 
+// ExternalMediaBackend lets a sibling engine share the weight downloader
+// without needing Studio workflows or its health endpoints.
+type ExternalMediaBackend interface {
+	Probe(context.Context) bool
+	EngineSpec() json.RawMessage
+	RegisterMediaRoutes(*http.ServeMux)
+	Run(context.Context)
+}
+
 // Options wires a Console. Zero intervals take the defaults below.
 type Options struct {
-	Config       *AppConfig
-	Media        *MediaConfig
-	ModelsDir    string
-	ComfyURL     string // e.g. http://127.0.0.1:8188
-	Headers      http.Header
-	Downloader   fetch.RangeDownloader
-	Client       *http.Client // for the /system_stats probe
-	StudioClient *http.Client
+	Config        *AppConfig
+	Media         *MediaConfig
+	ExternalMedia ExternalMediaBackend
+	ModelsDir     string
+	ComfyURL      string // e.g. http://127.0.0.1:8188
+	Headers       http.Header
+	Downloader    fetch.RangeDownloader
+	Client        *http.Client // for the /system_stats probe
+	StudioClient  *http.Client
 
 	// Selected are the groups to keep (LoadSelection); SelectionFile is
 	// rewritten when they change.
@@ -170,6 +180,10 @@ func New(opts Options) *Console {
 // Run drives downloads and the backend probe until ctx ends.
 func (c *Console) Run(ctx context.Context) {
 	var wg sync.WaitGroup
+	if backend := c.opts.ExternalMedia; backend != nil {
+		wg.Add(1)
+		go func() { defer wg.Done(); backend.Run(ctx) }()
+	}
 	wg.Add(2)
 	go func() { defer wg.Done(); c.probeLoop(ctx) }()
 	go func() { defer wg.Done(); c.modelLoop(ctx) }()
@@ -193,6 +207,9 @@ func (c *Console) probeLoop(ctx context.Context) {
 }
 
 func (c *Console) probe(ctx context.Context) bool {
+	if c.opts.ExternalMedia != nil {
+		return c.opts.ExternalMedia.Probe(ctx)
+	}
 	if !c.probePath(ctx, "/system_stats") {
 		return false
 	}

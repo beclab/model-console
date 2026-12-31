@@ -83,7 +83,7 @@ func runComfyModel(cfg config.Config, logger *slog.Logger, stderr, configOutput 
 			dataplane.Mount(m, dataplane.Options{
 				Ready: func() bool {
 					state, _ := ad.Ready(context.Background())
-					return state.Alive
+					return state.Alive && (cfg.Model.Type != config.ModelMusicGeneration || state.ModelExists)
 				},
 				Manager: mgr, Adapter: ad, Config: cfg, Metrics: metrics,
 			})
